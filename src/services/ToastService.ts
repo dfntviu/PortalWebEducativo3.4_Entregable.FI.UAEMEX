@@ -1,85 +1,257 @@
-	export type ToastType = 'success'|	'error'	|'warning'| 'info';
- 	
- 	export interface Toast {
- 	   id: string;
- 	   type: ToastType;
- 	   title: string;
- 	   message: string;
- 	   duration?: number;
- 	    action?: {
- 	   	     label: 'string';
- 	   	   onClick: () => void;
- 	    };
-    }
-	/*Notificaciones por alerta*/	 
-    class ToastService {
- 	 	private listeners: Set<(toast: Toast) => void> = new Set();
+/**
+ * ══════════════════════════════════════════════
+ * 			TIPOS Y ENUMS
+ * ══════════════════════════════════════════════
+ * */
+ enum ToastType {
+ 	SUCCESS = 'success',
+ 	  ERROR = 'error',
+ 	WARNING = 'warning',
+	INFO = 'info'
+ }
 
- 	 	suscribe(callback: (toast: Toast) => void): ()=>void {
- 	    	this.listeners.add(callback);
-
- 	      	return () => {
- 	      	  this.listeners.delete(callback=>callback(toast));
- 	      	};
- 	 	}
-
- 	 	private emit(toast: Toast): void {
- 	 	  this.listeners.forEach(callback => callback(toast));
- 	 	}
-
- 	 	success(title: string, message: string='', duration: number= 3000): void{
- 	 	 this.show('success',title, message, duration);
- 		}
-
- 	 	 // Mostrar el toast de error
- 	 	error(title: string, message: string = '', duration: number= 5000): void{
-     		this.show('error', title, message, duration); 
-     	}
+export enum ToastPosition {
+ 	 TOP_RIGTH = 'top-rigth'
+ 	 TOP_LEFT = 'top-left'
+ 	 TOP_CENTER = 'top_center'
+ 	 BOTTOM_RIGTH = 'bottom-rigth',
+ 	 BOTTOM_LEFT = 'bottom-left',
+ 	 BOTTOM_CENTER = 'bottom-center'
+ }
 
 
-     	// Most. toast de advertencia
-     	wanrnig(title: string, message: string = '', duration: number= 4000): void{
-     		this.show('warning', title, message, duration); 
-     	}
+ interface ToastOptions {
+ 	title: string;
+ 	message: string;
+ 	type: ToasType;
+ 	duration?: number;
+ 	position?: ToastPosition;
+ 	dimmissible?: boolean;
+ 	icon?: string;
+ 	onClose?: () => void;
+ }
 
-     	// Most. toast de info
-     	info(title: string, message: string = '', duration: number= 3000): void{
-     		this.show('warning', title, message, duration); 
-     	}
 
+ interface Toast extends ToastOptions {
+ 	id: string;
+ 	timestamp: Date;
+ 	isVisible: boolean;
+ }
 
-     	/*Mostrar toast with action */
-    	showWithAction(type: toast, title: string, message:string, aditionaLabel: string, actionCallback: () => void, duration: number = 5000): void {
-	      	const toast: Toast = {
-	            id: this.generateId(),
-	            type,
-	            title,
-	            message,
-	            duration,
-	            action: {
-	                label: actionLabel,
-	                onClick: actionCallback,
-	            },
-	        };
+ /**
+  *  ═══════════════════════════════════════
+  *    CLASE PRINCIPAL DEL SERVICIO
+  *  ═══════════════════════════════════════
+  * */
+  export  class ToastServiceClass {
+    	private toasts: Toast[] = [];
+    	private listeners: Set<toasts: Toast[]> => void> = new Set();
+    	private defaultDuration = 3000; // 3 segundos
+    	private defaultPosition = ToastPosition.TOP_RIGTH;
+    	private maxToasts = 5;
 
-        	this.emit(toast);
+    	/**
+  		 * ───────────────────────────────────────────
+  		 *	 MÉTODOS PÚBLICOS - MOSTRAR TOASTS
+  		 * ───────────────────────────────────────────
+   		*/
+
+   		/**
+   		 * Mostrar toast de exito
+   		 * */
+    	success(title: string, message: string, duration?:number): string {
+    		return this.show({
+    			title,
+    			message,
+    			type: ToasType.SUCCESS,
+    			duration: duration || this.defaultDuration,
+    			icon: '✓'
+    		});
     	}
 
-   		 /*Mostrar toast generico*/
-	    private show( title: ToastType, title: string,message: string, duration: string): void{
-	    	const toast: Toast = {
-	    		id: this.generateId(),
-	    		type,
-	    		title,
-	    		message,
-	    		duration
-	    	};
+    	/**
+    	 * Mostrar toast de error
+    	 * */
+    	error(title: string, message: string, duration?: number): string {
+    		return this.show({
+    			title,
+    			message,
+    			type: ToasType.ERROR,
+    			duration: duration || this.defaultDuration * 2;
+    			icon: '✕'
+    		});
+    	}
 
-	    	this.emit(toast);
-	    }
+    	warning(title: string, message: string, duration?: number): string {
+    		return this.show({
+    			title,
+    			message,
+    			type: ToasType.INFO,
+    			duration: duration || this.defaultDuration * 2;
+    			icon: '¡'
+    		});
+    	}
 
-	    private generateId(): string {
-	    	return `toast-${Date.now()}-${Math.random().toString(36).substr(2,9)}`;
-	    }
- }
-   export const ToastService = new ToastServiceClass()
+    	show(options: ToastPosition): string {
+
+    		const id = this.generateId();
+
+    		return toast: Toast  = {
+    			id,
+    			title: options.title,
+    			type: options.type,
+    			duration: options.duration ||  this.defaultDuration,
+    			position: options.duration || this.defaultPosition,
+    			dimmissible: options.dimmissible !== false,
+    			icon: options.icon
+    			timestamp: new Date(),
+    			isVisible: true,
+    			onClose: options.onClose
+    		};
+
+    		this.toast.push(toast);
+
+
+    		if (this.toasts.length > this.maxToasts) {
+    			this.remove(toasts[0].id);
+    		}
+
+    		this.notifyListeners();
+
+    		if (toast.duration>0) {
+    			setTimeOut(() => {
+    				this.remove(id);
+    			}, toast.duration);
+    		}
+
+    		return id;
+    	}
+
+
+    	/***
+    	 * ───────────────────────────────────────────────
+    	 * 	MÉTODOS PÚBLICOS - GESTION  DE TOASTS
+    	 *  ───────────────────────────────────────────────
+    	 */
+
+
+    	/**
+    	 * Remover toast por ID
+    	 * */
+    	remove(id:string): void {
+    		const index = this.toast.findIndex(t => t.id === id );
+
+    		if (index === -1) return;
+
+    		const toast = this.toast[index];
+    		  // Llamar al calback onClose si existe
+    		if (toast.onClose) {
+    			toast.onClose();
+    		}
+
+    		// Remover test
+    		this.toast.splice(index, 1);
+    		this.notifyListeners();
+    	}
+
+    	/**
+    	 * Remover todos los toasts
+    	 * */
+    	clear(): void {
+    		this.toasts = [];
+    		this.notifyListeners();
+    	}
+
+    	/**
+    	 * Obtener todos los toasts
+    	 * */
+    	getAll(): Toast[] {
+    		return [...this.toasts];
+    	}
+
+      /**  
+   	  *  ─────────────────────────────────────────────── 
+   	  * 	 MÉTODOS PÚBLICOS - GESTION  DE TOASTS
+   	  *  ───────────────────────────────────────────────
+   	  **/
+
+      /**
+       * Configurar la duracion por defecto
+       * */
+        setDefaultConfiguration(duration: number): void {
+      	  this.defaultDuration = duration;
+        }
+
+       /**
+        * Configurar la posicion por defecto
+        * */
+        setDefaultPosition(position: ToastPosition): void {
+        	this.defaultPosition = position;
+        }
+
+
+        /**
+         * Configurar posicion por defecto
+         * */
+        setMaxtToasts(max: number): void {
+        	this.maxToasts = max;
+
+
+        	while(this.toasts.length > max){
+        		this.remove(this.toasts[0].id);
+        	}
+        }
+
+         /**
+         * ─────────────────────────────────────────────── 
+         * 			METODOS PUBLICOS
+         * ───────────────────────────────────────────────
+   	 	 **/
+
+        
+        /**
+         * Suscribirse a cambios en los toasts
+         * */
+
+        suscribe(callback: (toasts: Toast[]) => void): () => void {
+        	this.listeners.add(callback);
+
+        	 // Notificar inmediatamente al estado actual
+        	callback(this.getAll());
+
+        	return () => {
+        		this.listeners.delete(callback);
+        	};
+        }
+
+
+        /**
+         * ─────────────────────────────────────────────── 
+         * 			METODOS PRIVADOS
+         * ───────────────────────────────────────────────
+   	 	 **/
+
+        /**
+         * Generate ID único
+         * */
+        private generateId(): string {
+        	return `toast_ ${Date.now}_ ${Math.random().toString(36).substr(2,9)}`;
+        }
+
+		/**
+         * Notificar a todos los liteners
+         * */
+        private notifyListeners(): void {
+        	const toasts = this.getAll();
+        	this.listeners.forEach(callBack => callback(toasts));
+        }
+
+    }
+
+
+    /**
+ 	* ═════════════════════════════════════════
+ 	* EXPORTACIÓN DEL SINGLETON
+ 	* ═════════════════════════════════════════
+ 	*/
+   export const ToastServiceClass = new ToastServiceClass();

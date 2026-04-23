@@ -1,115 +1,362 @@
 <template>
-	 <h2 class="b-b-examp1">Registro de Estudiantes</h2>
-	 
-	 <button @click="mostrarRegistro">Registro Alumno</button>
-
-	    <section class="registro" :class="{activo: modoVista === 'registro' } ">
-			<form @submit.prevent="registrarAlumno">  <!-- error 1-->
-				<input type="text" placeholder="Escribe tú Nombre"   v-model="form_send.name"> <!-- error2-->
-				<input type="text" placeholder="Escribe tú Apellido" v-model="form_send.lname">  <!-- error2-->
-				<label for="carrera">Elige tú Carrera</label>
-				<select  v-model="form_send.carrera" >
-					<option value="">ICO</option>
-					<option value="">IME</option>
-					<option value="">ICI</option>
-					<option value="">IEL</option>
-					<option value="">IIA</option> <!--nueva-->
-					<option value="">ISES</option>
-				</select>
-				<input type="text" placeholder="Escribe tú Materia"  v-model="form_send.materia"> <!-- error2-->
-				<input type="date" placeholder="Selecciona Fecha de Registro" v-model="datosPerfil.fechaDeRegistro"> <!-- error2-->
-				<input type="number" placeholder="Digita tú Edad" v-model="datosPerfil.age"> <!-- error2-->
-
-				<!-- Lo omiti, enviar informacion al Store(estado) -->
-				<button type="submit">Registrar</button>
-				<button type="button" @click="actualizacionAlumno">Actualizar</button>
+			<h2 class="titulo-seccion">Registro de Estudiantes - FI</h2>
+	<section class="registro-estudiante">
+			<div v-if="error" class="alerta alerta-error">{{error}}</div>
+			<div v-if="message" class="alerta alerta-exito">{{message}}</div>
+				
+			<form @submit.prevent="onSubmitRegistration" class="formulario-registro">
+				  <!-- Nombre -->
+				<div class="campo-formulario">
+				  <label for="nombre" class="nombre">Nombre *</label>
+			    	<input id="nombre" type="text" v-model.trim="registrationForm.name"
+			    	placeholder="Escribe tú Nombre" required :disabled="loading">
+				</div>
+					<!-- Apellido -->
+				<div class="campo-formulario">
+				   <label for="apellido">Apellido *</label>
+				  <input id="apellido" type="text"  v-model.trim="registrationForm.lname"
+				   placeholder="Escribe tú Apellido" required :disabled="loading" >
+				</div>
+					<!-- Carrera -->
+				<div class="campo-formulario">
+					<label for="carrera" >Carrera *</label>
+					<select id="carrera" v-model.trim="registrationForm.carrera"
+					   			required :disabled="loading" >
+						<option value="ICO">Ing. en Computación</option>
+						<option value="IME">Ing. Mécanica</option>
+						<option value="ICI">Ing. Civil</option>
+						<option value="IEL">Ing. Electrónica</option>
+						<option value="IIA">Ing. en Int. Artificial</option>
+						<option value="ISES">Ing. en Sistemas Energéticos y Sustentables</option>
+					</select>
+				</div>
+					
+					<!-- Edad -->
+				<div class="campo-formulario">
+				  <label for="">Edad</label>
+				   <input id="edad" type="number" v-model.number="registrationForm.age"
+				   placeholder="Ingresa tú Edad(opcional)" min="17" max="50"  :disabled="loading"/>
+				</div>
+					<!-- Tipo de documento Requerido -->
+				<div class="campo-formulario">
+				  <label for="typeDocument">Tipo de Documento Preferido *</label>
+				   <select id="typeDocument" v-model="registrationForm.typeDocument" 
+				    required  :disabled="loading" 
+				   >
+				   	  <option value="">Selecciona un Formato</option>
+				   	  <option value="pdf">PDF</option>
+				   	  <option value="docx">DOCX(Word)</option>
+				   </select>
+				</div>
+				<!-- ** nuevo Campo[Corro-Elect] testeable -->
+				<div class="campo-email">
+				   <label for="">Correo Electrónico *</label>
+				  	<input
+				  	 id="pasword"
+				  	 type="text"
+				  	 v-model="registrationForm.email"
+				  	 placeholder="correo en forma napellido@alumno.universidad.mx"
+				  	 required
+				  	 minlength="20" 
+				  	 :disabled="loading"
+				  	>
+				</div>
+					<!-- Contrasena -->
+				<div class="campo-formulario">
+				   <label for="">Contraseña *</label>
+				  	<input
+				  	 id="pasword"
+				  	 type="password"
+				  	 v-model="registrationForm.password"
+				  	 placeholder="Mínimo 8 caracteres"
+				  	 required
+				  	 minlength="8" 
+				  	 :disabled="loading"
+				  	>
+				  <small class="texto-ayuda">Mínimo 8 caracteres</small>
+				</div>
+				   <!-- Confirmar Contraseña -->
+				<div class="campo-fomulario">
+				 	<label for="confirmPassword">Confirmar Contraseña *</label>
+				 	 	<input id="confirmPassword" type="text"
+				 	 	   v-model="registrationForm.confirmPassword"
+				 	 	   placeholder="Repite tú contraseña"   required minlength="8"
+				 	 	   :disabled ="loading">
+				 	   	<small  v-if="registrationForm.confirmPassword &&  registrationForm.password !== registrationForm.confirmPassword"
+				 	   	  class="texto-error">
+				 	   			   Las contraseñas no coinciden
+				 	   	</small>
+				</div>
+					<!-- Boton de Registro -->
+				<button class="btn-submit"
+					 type="submit"
+					 :disabled ="!isRegistrationFormValid || loading"
+				 >
+					<span v-if="loading" >Registrando..</span>
+					<span v-else>Registra Estudiante..</span>
+				</button>
+					<div class="nota-informativa">
+							<p><strong>Nota:</strong>se generará automaticamente</p>
+								<ul>
+									<li>Email Universitario:<code> {{previewEmail}} </code></li> 
+									<li>Núm. Cuenta</li>
+									<li>Usuario del Portal</li>
+								</ul>
+						</div>	
 			</form>
-		</section>
+		</section>	
 </template>
 
 <script setup lang="ts">
-	import {  ref, computed} from 'vue';
-	import { useProfileStore } from '@/stores/profileStore.rules.arch.ts';
-	import type { MaterialRenovado, User  } from '@/types/interf.index.ts';
+	/**
+	 * 
+	 * ════════════════════════════════════════════════════════ 
+	 * 	     COMPONENT: RegisterStudentView
+	 * ════════════════════════════════════════════════════════ 
+	 * Resp: Renderizado del formulario de registro
+	 * Delegar: La lógica del composable useStudentProfile 
+	 * */
+	import { computed,ref} from 'vue';
+	import { useStudentProfileStore } from '@/stores/useStudentProfileStore';
+	import { useStudentProfile } from '@/composables/compStudentProfile.ts';
+	import { useRouter } from 'vue-router';
+	import type { Profile } from '@/interfaces/Profile.types.ts';
 
-	const store = useProfileStore();
-	const usuario = ref<User | null >(null);
+	// 
+	// ══════════════════════════════════════════════
+	// 		COMPOSABLES
+	// ══════════════════════════════════════════════
 
-	// Formulario de Registro
-		const form_send =computed(() =>{
-		      nombre : name.value;
-		    apellido : lname.value;
-		     carrera : carrera.value; // 
-		       curso : materia.value;
-		        edad : age.value;
-		//  fechaDeRegistro : fecha.value.date  	     
-	    });
-	      // Datos Estructurados que recibe el Store
-		const datosPerfil = computed(()=>({
-			nombre: form_send.value.name,
-			apellido: form_send.value.lname,
-			carrera: form_send.value.carrera,
-			curso: form_send.value.subject,
-			edad: form_send.value.age,
-			fechaDeRegistro: form_send.value.date
-		}));
-	
-	async function registrarAlumno(){
-		if (!usuario.value) return;
-		   await store.whyProfileToSave(usuario.value,datosPerfil.value);  //error 5.1
-		 alert('El registro del Alumno ha terminado correctamente');
-	}	
+	const {
+		registrationForm,
+		isRegistrationFormValid,
+		loading,
+		error,
+		message,
+		handleRegistration,
+		controllerRegistro,
+		clearMessages
+	} = useStudentProfile();
 
-	const actualizacionAlumno = async()=> {
-		if (!form_edit.value) {
-		  	 console.error('El Objeto de edición del Alumno no existe');
-		}else{
-		  	  await store.updateStudentProfile(usuario.value, MaterialRenovado);
+	// ══════════════════════════════════════
+	// 		COMPUTED PROPERTIES
+	// ══════════════════════════════════════
+	const studentStore = useStudentProfileStore();
+	const router = useRouter();
+	const result = ref<Profile| null>(null);  //*
+	/**
+	 * Preview del email que se generará
+	 * */
+	const previewEmail = computed( () => {	
+		if(!registrationForm.name || !registrationForm.lname){
+			return 'napellido@alumno.uaemex.mx';
 		}
-	}
-	// Todo se sumariza a que la lógica del componente actual. Si es posible refactorizarse aun mas
-	//  utilizando le tecnica de composable. Las 38 Lineas del componente actuales son reducidas 
-	// significativamente a 4 lineas
-  
+
+		const primeraLetra = registrationForm.name.charAt(0).toLowerCase();
+		const     apellido = registrationForm.lname.toLowerCase()
+		    .normalize('NFD')
+		    .replace(/[\u300-\u036f]/g, '')
+		    .replace(/\s+/g, '');
+
+		    return `${primeraLetra}${apellido}@alumno.universidad.mx`;
+	});
+
+	// ═════════════════════════════
+	//    MÉTODOS
+	// ═════════════════════════════
+
+	/**
+	 * Maneja el envio del formulario
+	 * */
+	   async function onSubmitRegistration(): Promise<void> {
+	  	  clearMessages();
+	  	  if(!isRegistrationFormValid) return;
+
+	  	  	result.value = await controllerRegistro(registrationForm);
+	  		// result.value = await studentStore.registerStudent(registrationForm);
+	  		console.log('Register-Details ',result.value);
+
+	  	  if(result.value.success){
+	  	  	 	  console.log('[Vw-Registro]: El Registro fue exitoso');
+	  	  		return {success:true};
+	  	  		console.log('[Vw-Registro]: Redirigiendose a tú Gestions Personal de materiales');
+	  	  	 	router.push({name: 'viewMaterialIndividual'} );
+	  	  } else {
+	  	  	 console.error('[Vw-Registro]: Ocurrio un fallo al Registrar al Estudiante')
+	  	  }
+	   }
 </script>
+ 
+ <style scoped>
+ 		/*══════════════════════════════════════════════════*/
+ 		    	/*ESTILOS DEL COMPONENTE*/
+ 		/*══════════════════════════════════════════════════*/
+ 		.registro-estudiante {
+ 			background-color: #f8f9fa;
+ 			border-radius: 8px;
+ 			padding: 2rem;
+ 			max-width: 600px;
+ 			margin: 0 auto;
+ 			box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+ 		}
 
-<style>
-	 /* Botones del formulario */
-	form button[type="submit"] {
-	  background-color: #198754; /* Bootstrap success */
-	  color: white;
-	  border: none;
-	  padding: 0.6rem;
-	  border-radius: 5px;
-	  font-weight: bold;
-	  transition: background-color 0.3s;
-	}
+ 		.titulo-seccion {
+ 			text-align: center;
+ 			color: #0d6efd;
+ 			margin-bottom: 1.5rem;
+ 			font-size: 1.8rem;
+ 			font-weight: bold;
+ 		}	
+ 			/*las Alertas al Usuario, segun correp. el registro*/
+ 		.alerta {
+ 			padding: 0.75rem 1rem;
+ 			margin-bottom: 1rem;
+ 			border-radius: 5px;
+ 			font-size: 0.95rem;
+ 		}
 
-	form button[type="submit"]:hover {
-	  background-color: #157347;
-	}
+ 		.alerta-error {
+ 			background-color: #d4edda;
+ 			color: #721c24;
+ 			border-radius: 1px solid #f5c6cb;
+ 		}
 
-	form{
-	 	display: flex;
-	 	flex-direction: column;
-	 	gap: 1rem;
-	 }
+ 		.alerta-exito {
+ 			background-color: #d4edda;
+ 			color: #155724;
+ 			border: 1px solid #f5c6cb;
+ 		}
+ 		/* Formularios del Usuario */
+ 		.formulario-registro {
+ 			background-color: #f8d7da;
+ 			color: #721c24;
+ 			border: 1px solid #c3e6cb;
+ 		}
 
-	 /*Entradas y Selector*/
-	form input,
-	form select {
-	 	padding: 0.6rem;
-	 	font-size:  1rem;
-	 	border-radius: 5px;
-	 	border: 1px solid #ced4da;
-	 	width: 100%;  /** la magica **/
-	}
-	/*section {  
-	 	background-color: #f8f9fa;
-	 	border-radius: 8px;
-	 	padding: 2rem;
-	 	width: 100%;
-  		max-width: 600px;
-  		box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-	}*/
-</style>
+ 		.campo-formulario {
+ 			display: flex;
+ 			flex-direction: column;
+ 			gap: 0.4rem;
+ 		}
+
+ 		.campo-formulario label {	
+ 			font-weight: 600;
+ 			color: #495057;
+ 			gap: 0.4rem;
+ 		}
+
+ 		.campo-formulario input,
+ 		.campo-formulario select {
+ 			font-weight: 0.75rem;
+ 			font-size: 1rem;
+ 			border: 1px solid #ced4da;
+ 			border-radius: 5px;
+ 			transition: border-color 0.3s box-shadow 0.3s;
+ 		}
+ 			/*display: flex; flex-direction: column; gap: 0.4rem;*/
+ 		.campo-formulario input:focus,
+ 		.campo-formulario select:focus {
+ 			outline: none;
+ 			border-color: #0d6efd;
+ 			box-shadow:  0 0 0 0.2rem rgba(13, 110, 253, 0.25);
+ 			/*font-weight: 600; color: #495057; font-size: 0.95rem;*/
+ 		}
+
+ 		.campo-formulario input:disabled,
+ 		.campo-formulario select:disabled {
+ 			background-color: #e9ecef;
+ 			cursor: not-allowed;
+ 			/*padding: 0.75rem;
+ 			font-size: 1rem;
+ 			border-radius: 5px;
+ 			border: 1px solid #cdd4da;
+ 			transition:  border-color 0.3s, box-shadow 0.3s;
+ 			width: 100%;*/
+ 		}
+
+ 		.texto-ayuda {
+ 			 font-size: 0.85rem;
+  			color: #6c757d;
+ 			/*paddig: 0.75rem;
+ 			font-size: 1rem;
+ 			border: 1px solid #ced4da;
+ 			border-radius: 5px;
+ 			transition: border-color 0.3s, box-shadow 0.3s
+ 			width: 100%;*/
+ 		}
+
+ 		.texto-error {
+ 			font-size: 0.85rem;
+ 			color: #dc3545;
+ 			font-weight: 500;
+ 		}	
+ 		 /* Notas Informativas y sus efectos */
+ 		.nota-informativa {
+ 			background-color: #e7f3ff;
+ 			border-left: 4px solid #0dc6fd;
+ 			padding: 1rem;
+ 			margin: 0.5rem 0;
+ 			border-radius:4px;
+ 		}
+ 		
+ 		.nota-informativa p {
+ 			margin: 0 0 0.5rem;
+ 			color: #0a58ca;
+ 			font-weight: 600;
+ 		}
+
+ 		.nota-informativa ul {
+ 			margin: 0.5rem 0 1.5rem;
+ 			color: #495057;
+ 			/*margin: 0 0 0.5rem 0; color: #0a58ca; font-weight: 600;*/
+ 		}
+
+ 		.nota-informativa code {
+ 			background-color: #fff;
+ 			padding: 0.2rem 0.5rem;
+ 			border-radius: 3px;
+ 			font-family: 'Courrier New', monospace;
+ 			color: #d63384;
+ 			font-size: 0.9rem;
+ 			/*color: #495057;*/
+ 		}
+ 		 /** Botones de Envío (submit) **/
+ 		.btn-submit {
+ 			background-color: #198754;
+ 			color: white;
+ 			border: none;
+ 			padding: 0.75rem 1.5rem;
+ 			border-radius: 5px;
+ 			font-size: 1rem;
+ 			font-weight: bold;
+ 			cursor: pointer;
+ 			transition: background-color 0.3s, transform 0.1s;
+ 			margin-top: 0.5rem;
+ 			/*margin: 0.5rem 0 0 1.5rem;*/ /*color: #49507;*/
+ 		}
+
+ 		.btn-submit:hover:not(:disabled) {
+ 			background-color: #157347;
+ 			transform: translateY(-2px);
+ 			/*margin: 0.5rem 0 0 1.5rem;*/ /*color: #495057;*/
+ 		}
+
+ 		.btn-submit:disabled {
+ 			 background-color: #6c757d;
+ 			 cursor: not-allowed;
+ 			 opacity: 0.6; /*margin: 0.5rem 0 0 1.5rem;*/ /*color: #495057;*/
+ 		}
+
+ 		/*.nota-informativa ul { margin: 0.5rem 0 0 1.5rem; color: #495057; }*/
+ 		
+ 		 /** Disenio Responsivo */
+ 		@media (max-width: 768px) {
+ 			.registro-estudiante {
+ 				 padding: 1.5rem;
+ 			}
+
+ 			.titulo-seccion {
+ 				font-size: 1.5rem;
+ 			}
+ 		}
+ </style>

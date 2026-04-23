@@ -1,98 +1,270 @@
- import {defineStore} from 'pinia';
- import { MaterialDeployServiceR2 } from '@/services/MaterialAdmServProffesor.ts';
-  import type {Material} from '@/types';
-        // Darle una pasada al DeployService y la vista  viewMaterials_MatStore -> viewMethodsMaterials, abrir vista en siguiente de unitled
-    export const useMaterialStoreR2 = defineStore('teacher_materials', {
-   	    state: () => ({
-   	   	 materials: [] as Material[],
-   	   	 loading: false,
-         error: "",
-   	   	 errorHistory: [] as string[], // 📌historial de errores
-   	   	 id: "" as string | null,
-         msgError: "", // Test de Stores para filtros del profesor(ServAdmR2)
-          
-   	   	}),
+import {defineStore} from 'pinia';
+import {DesplegarMaterialServiceR2} from  '@/services/MaterialAdmServProffesor';
+import { Material } from '@/interfaces/Profilte.types.ts';
 
-   	    actions: {
-       	   	    
-    	   	async fetchMaterials(option: number) {
-              this.loading = true;
-              this.error = "" ;
 
-                  const service_teachersR2 = MaterialDeployServiceR2();
+/**
+ ** Store para gestión de materiales desde la perspectiva del profesor
+ * 
+ * Arquitectura: SERVICE-STORE-VIEW
+ * - Este Store orquesta servicios
+ * - Este Store contiene validaciones de negocio
+ * - Este Store no contiene logia de
+ * @observar {@link DesplegarMaterialServiceR2 } Para comunicacion con FireBase
+ * */
+export const useMaterialTeachStore = defineStore('teacher_materials',{
+ 	// ═══════════════════════════════════════════════════════════
+ 			// ESTADO
+ 	// ═══════════════════════════════════════════════════════════
+ 	state: () => {
+ 		// ══════════════════════════════════════════════════════════
+ 		//  Datos Principales
+ 			materials:[] as Material;
+ 		// ═══════════════════════════════════════════════════════════
+ 		// 	Estados de Carga
+ 		// ═══════════════════════════════════════════════════════════
+ 			loading: false;
 
-                  const actionsMap: Record<number, () => Promise<Material[]>> = {
-                     // //UH01, UH02 UH03, UH04, Uh05,UH06, UH07, UHO8
-                    1:() => service_teachersR2.getAllStudentsMaterials(),
-                    2:() => service_teachersR2.getMaterialsSortedByLatest(), //procesa
-                    3:() => service_teachersR2.getMaterialsByUsername(),
-                    4:() => service_teachersR2.getMaterialsToday(), // procese
-                    5:() => service_teachersR2.getMaterialLast2Days(), // procesa
-                    6:() => service_teachersR2.getMaterialsLastWeek(),
-                  };
-    	   	 	  
-              try{
-                    // En lugar del intercambio, la f(n) se incia directamente
-                  const action = actionsMap[opc];
+ 		// ═══════════════════════════════════════════════════════════
+ 				// Gestion de Errores
+ 		// ═══════════════════════════════════════════════════════════
+ 		error:null as string | null;
+ 		errorHistory:[] as Array<{
+ 			timestamp: Date,
+			message: string,
+			filter: number | null,
+			stackTrace?:string
+ 		}>;
+ 		// ═══════════════════════════════════════════════════════════
+ 				// 			Contexto y Metadata
+ 		// ═══════════════════════════════════════════════════════════
+ 			lastFilter: null as number | null;
+ 			lastFetchTimestamp: null as Date | null;
+ 			fetchCount: 0;
+ 	},
+ 		// ═══════════════════════════════════════════════════════════
+ 				// 			GETTTERS
+ 		// ═══════════════════════════════════════════════════════════
+ 	getters: {
+	    /**
+	     * Indica si hay materiales cargados
+	     */
+	    hasMaterials: (state): boolean => state.materials.length > 0,
+	    
+	    /**
+	     * Cuenta total de materiales
+	     */
+	    totalMaterials: (state): number => state.materials.length,
+	    
+	    /**
+	     * Indica si hay errores en el historial
+	     */
+	    hasErrorHistory: (state): boolean => state.errorHistory.length > 0,
+	    
+	    /**
+	     * Último error registrado
+	     */
+	    lastError: (state) => number => {
+	    	if (state.errorHistory.length === 0) return 0;
+	    	 	return state.errorHistory.length/ state.fetchCount;
+	    },
+	     /**
+	     * Indica si el estado está limpio (sin datos ni errores)
+	     */
+	    isClean: (state) => boolean => {
+			return	(	state.materials.length === 0 &&
+	    				state.loading &&
+	    				state.error === null);
+	    },
+	},
+ 		// ═══════════════════════════════════════════════════════════
+ 				// 			ACTIONS(ACCIONES)
+ 		// ═══════════════════════════════════════════════════════════
+	actions: {
+		async fetchMaterialsByFilter(filterOption: number): Promise<void> {
+	      // ─────────────────────────────────────────────────────────
+	      // VALIDACIÓN DE ENTRADA
+	      // ─────────────────────────────────────────────────────────
+	      const validationError = this._validateFilterOption(filterOption);
+	      if (validationError) {
+	        this._handleError(validationError, filterOption);
+	        return;
+	      }
 
-                   if(!action){
-                      this.error =  'Opcion inaccesible o no definida en nuestros parametros';
-                      this.errorHistory.push(this.error);
-                        return;
-                   }
+	      // ─────────────────────────────────────────────────────────
+	      // PREPARACIÓN DE ESTADO
+	      // ─────────────────────────────────────────────────────────
+	      this.loading = true;
+	      this.error = null;
+	      this.lastFilter = filterOption;
+	      this.fetchCount++;
 
-                  /* Si existe la clave del mapeo. Entonces, ejecutamos la f(n) de mapeo */
-                   this.materials = await action();
+	      try {
+	        // ─────────────────────────────────────────────────────────
+	        // INSTANCIACIÓN DEL SERVICIO
+	        // ─────────────────────────────────────────────────────────
+	        const service = MaterialDeployServiceR2();
+	        
+	        // ─────────────────────────────────────────────────────────
+	        // MAPEO DE FILTROS A MÉTODOS DE SERVICIO
+	        // Patrón Strategy: cada filtro ejecuta una estrategia diferente
+	        // ─────────────────────────────────────────────────────────
+	        const filterStrategies: Record<number, () => Promise<Material[]>> = {
+	          1: () => service.getAllStudentsMaterials(),
+	          2: () => service.getMaterialsSortedByLatest(),
+	          3: () => service.getMaterialsByUsername(),
+	          4: () => service.getMaterialsToday(),
+	          5: () => service.getMaterialLast2Days(),
+	          6: () => service.getMaterialsLastWeek(),
+	        };
 
-                   /* Ventajas del Mapeo
-                      - El código es limpio
-                      - Más fácil de mantener
-                      - Más escalable
-                   */
-    	   	 	  }catch(err: any){
-                  this.error = err.message || "Error inesperado al obtener los materiales";
-    	   	 	  }finally{
-                 this.loading = false;
-              }
-    	   	},
-   	    },
-          /* Advices for best practices of developing
-              - No saturar el store, utilizar la definicion muy puntual
-              - Utilizar la mejor estructura, para consumir la información de forma eficiente
-              - verificar 2 veces la sintaxis
-              - Tomarse el tiempo para analizar el esqueleto del diseño del store
-          */
+	        // ─────────────────────────────────────────────────────────
+	        // OBTENCIÓN DE ESTRATEGIA
+	        // ─────────────────────────────────────────────────────────
+	        const strategy = filterStrategies[filterOption];
+	        
+	        if (!strategy) {
+	          throw new Error(
+	            `Estrategia de servicio no encontrada para filtro: ${filterOption}`
+	          );
+	        }
 
-          /* name: '', es incesario, con lo que ya se definio se diseña toda la logica
-           hoy: '',  // <?>
-            twoday_previous: [] as Material[],
-            semana_pasada: [] as Material[],
-          */   
-  });
-  /*switch(opc){
-                    case  1:
-                        this.materials = await store_proff_adm.getAllStudentsMaterials();
-                      break;
+	        // ─────────────────────────────────────────────────────────
+	        // EJECUCIÓN DEL SERVICIO
+	        // ─────────────────────────────────────────────────────────
+	        const fetchedMaterials = await strategy();
 
-                      case  2:
-                        this.materials = await store_proff_adm.getMaterialsSortedByLatest();
-                      break;
+	        // ─────────────────────────────────────────────────────────
+	        // VALIDACIÓN DE RESPUESTA
+	        // ─────────────────────────────────────────────────────────
+	        this._validateServiceResponse(fetchedMaterials);
 
-                        case  3:
-                        this.materials  = await  store_proff_adm.getMaterialsByUsername();
-                      break;
+	        // ─────────────────────────────────────────────────────────
+	        // ACTUALIZACIÓN DE ESTADO
+	        // ─────────────────────────────────────────────────────────
+	        this.materials = fetchedMaterials;
+	        this.lastFetchTimestamp = new Date();
 
-                      case 4:
-                        this.materials = await store_proff_adm.getMaterialsToday();   // cross(1)
-                      break,
+	      } catch (err: any) {
+	        // ─────────────────────────────────────────────────────────
+	        // MANEJO DE ERRORES
+	        // ─────────────────────────────────────────────────────────
+	        const errorMessage = this._extractErrorMessage(err);
+	        this._handleError(errorMessage, filterOption, err.stack);
+	        
+	        // Limpia materiales en caso de error crítico
+	        this.materials = [];
+	        
+	      } finally {
+	        // ─────────────────────────────────────────────────────────
+	        // FINALIZACIÓN - SIEMPRE SE EJECUTA
+	        // ─────────────────────────────────────────────────────────
+	        this.loading = false;
+	      }
+		},
 
-                      case 5:
-                        this.materials = await store_proff_adm.getMaterialLast2Days(); // cross(2)
-                      break;
+	/**
+     * Limpia todos los errores del historial
+     */
+    clearErrorHistory(): void {
+      this.errorHistory = [];
+      this.error = null;
+    },
 
-                      case 6:
-                         this.materials = await store_proff_adm.getMaterialsLastWeek(); // cross(3)
-                      break;
-                        default:
-                          this.msgError = 'Opcion inaccesible o no definida en nuestros parametros'; // cross(4)
-                  }*/
+    /**
+     * Reinicia el store a su estado inicial
+     * Útil al montar/desmontar componentes
+     */
+    $reset(): void {
+      this.materials = [];
+      this.loading = false;
+      this.error = null;
+      this.errorHistory = [];
+      this.lastFilter = null;
+      this.lastFetchTimestamp = null;
+      this.fetchCount = 0;
+    },
+
+     	// ══════════════════════════════════════════════
+ 		// 				Metodos PRIVADOS [HELPERS]
+ 		// ══════════════════════════════════════════════
+
+    	/**
+    	 * Valida que la opcion de filtro sea valida
+    	 * Prefijo _ Indica su uso interno unicamente*/
+
+
+    	/**
+    	 * Valida que la opcion de filtro sea valida
+    	 * @private
+    	 * @returns Mensaje de error o nulo si es valido*/
+
+    	_validateFilterOption(option: number): string | null {
+    		if (!Number.isInteger(option)) {
+    			return  `El filtro debe ser un número entero, recibido: ${typeof option}`;
+    		}
+    		if (option<1|| option>6) {
+    			return  `El filtro debe estar entre 1 y 6, [recibido] : ${option}`;
+    		}
+    		return null;
+    	},
+
+    	_validateServiceResponse(response: any): void {
+	   		if (!Array.isArray(response)) {
+		        throw new Error(
+		          `El servicio devolvió un tipo inválido: ${typeof response}. Se esperaba un array.`
+		        );
+      	   }
+
+      		for (const item of response) {
+      			if (!item.id || !item.title) {
+      				console.warn('Material con estructura incompleta encontrado:', item);
+      			}
+      		}
+      },
+
+      _extractErrorMessage(error: any): string {
+      		// Error de Firebase
+      		if (error.code) {
+      			return `Error de Firebase (${error.code}): ${error.message}`;
+      		}
+
+      		//  Error estandar
+      		if (error.message) {
+      			return error.message;
+      		}
+      		// Error no conocido
+      		if (typeof error === 'string') {
+      			return error;
+      		}
+
+      		return 'Error al ingresar los materiales';
+      },
+
+     /**
+    	 * Manipula errores de Forma centralizada
+    	 * Registra el historial de errores con metadata completa
+    	 * @private **/
+      	_handleError(	
+      		message: string,
+      		filter: number,
+      		stackTrace?: string):void {
+
+      		this.error = message;
+      		this.errorHistory.push({timestamp: new Date(),
+      		 message,
+      		 filter, 
+      		 stackTrace,
+      		});
+
+      		if (import.meta.DEV) {
+      			console.error('[MaterialTeacherStore] Error:', {
+		          message,
+		          filter,
+		          stackTrace,
+		          timestamp: new Date().ISOString(),
+		       });
+      		}
+				},
+	}
+ });

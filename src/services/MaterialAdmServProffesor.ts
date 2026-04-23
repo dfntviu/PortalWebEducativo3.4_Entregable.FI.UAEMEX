@@ -1,154 +1,396 @@
-  import { collection, query,where , orderBy, getDocs, limit as limitFn, 
-           Timestamp, QueryDocumentSnapshot }   from 'firebase/firestore';  
-  import { initializeFirebaseStorage } from '@/public/initializeFirebaseConf';
-  import {MaterialRenovado} from '@/types/interf.index.js';
-    //letter t 'minus'
-  const { db } = initializeFirebaseStorage();
+// ═══════════════════════════════════════════════════════════
+// 1. IMPORTS
+// ═══════════════════════════════════════════════════════════
+// Firebase SDK
+import { 
+  collection, 
+  query, 
+  where, 
+  getDocs, 
+  orderBy,
+  Timestamp,
+  type DocumentData,
+  type QueryConstraint,
+} from 'firebase/firestore';
 
-  /*El Viernes pasado*/
-  export class MaterialDeployServiceR2 {
-    static get_collectionName = 'materials_loaded';
+// Config interna
+import { db } from '@/config/firebase';
+
+// Tipos TypeScript
+import type { Material } from '@/types';
+
+// ═══════════════════════════════════════════════════════════
+// 2. CONSTANTES DE CONFIGURACIÓN
+// ═══════════════════════════════════════════════════════════
+const COLLECTION_NAME = 'materials';
+const REQUEST_TIMEOUT = 15000; // 15 segundos
+const MAX_RETRIES = 3;
+
+// ═══════════════════════════════════════════════════════════
+// 3. TIPOS PRIVADOS
+// ═══════════════════════════════════════════════════════════
+/**
+ * Estructura de documento Material en Firebase
+ * Solo para uso interno del servicio
+ */
+interface FirebaseMaterialDTO extends DocumentData {
+  title: string;
+  uploadedAt: Timestamp;
+  uploadedBy: string;
+  type?: string;
+  description?: string;
+  url?: string;
+  status?: string;
+}
+
+/**
+ * Opciones de filtrado temporal
+ */
+interface TimeFilterOptions {
+  startDate: Date;
+  endDate: Date;
+}
+
+// ═══════════════════════════════════════════════════════════
+// 4. CLASE DEL SERVICIO
+// ═══════════════════════════════════════════════════════════
+/**
+ * Servicio para gestión de materiales educativos desde perspectiva del profesor
+ * 
+ * Responsabilidades:
+ * - Comunicación con Firebase Firestore
+ * - Transformación FirebaseDTO → Material TypeScript
+ * - Manejo de errores de red
+ * 
+ * Prohibido:
+ * - Lógica de negocio (eso va en store)
+ * - Estado reactivo
+ * - Validaciones de reglas de negocio
+ */
+export class DesplegarMaterialServiceR2 {
+  private readonly collectionRef;
+
+  constructor() {
+    this.collectionRef = collection(db, COLLECTION_NAME);
+  }
+
+  // ───────────────────────────────────────────────────────────
+  // MÉTODOS PÚBLICOS - API del servicio
+  // ───────────────────────────────────────────────────────────
+
+  /**
+   * Obtiene TODOS los materiales subidos por estudiantes
+   * Sin filtros aplicados
+   * 
+   * @returns Array de materiales transformados
+   * @throws {Error} Si falla la comunicación con Firebase
+   */
+  async getAllStudentsMaterials(): Promise<Material[]> {
+    try {
+      const snapshot = await getDocs(this.collectionRef);
+      
+      return snapshot.docs.map(doc => 
+        this._transformFirebaseToMaterial(doc.id, doc.data())
+      );
+    } catch (error) {
+      throw this._handleFirebaseError(error, 'getAllStudentsMaterials');
+    }
+  }
+
+  /**
+   * Obtiene materiales ordenados por fecha de subida (más recientes primero)
+   * 
+   * @returns Array de materiales ordenados descendentemente por uploadedAt
+   * @throws {Error} Si falla la query a Firebase
+   */
+  async getMaterialsSortedByLatest(): Promise<Material[]> {
+    try {
+      const q = query(
+        this.collectionRef,
+        orderBy('uploadedAt', 'desc')
+      );
+
+      const snapshot = await getDocs(q);
+      
+      return snapshot.docs.map(doc => 
+        this._transformFirebaseToMaterial(doc.id, doc.data())
+      );
+    } catch (error) {
+      throw this._handleFirebaseError(error, 'getMaterialsSortedByLatest');
+    }
+  }
+
+  /**
+   * Obtiene materiales agrupados/ordenados por nombre de usuario
+   * 
+   * @returns Array de materiales ordenados por uploadedBy
+   * @throws {Error} Si falla la query a Firebase
+   */
+  async getMaterialsByUsername(): Promise<Material[]> {
+    try {
+      const q = query(
+        this.collectionRef,
+        orderBy('uploadedBy', 'asc'),
+        orderBy('uploadedAt', 'desc') // Secundario: más recientes primero dentro de cada usuario
+      );
+
+      const snapshot = await getDocs(q);
+      
+      return snapshot.docs.map(doc => 
+        this._transformFirebaseToMaterial(doc.id, doc.data())
+      );
+    } catch (error) {
+      throw this._handleFirebaseError(error, 'getMaterialsByUsername');
+    }
+  }
+
+  /**
+   * Obtiene materiales subidos HOY (desde las 00:00 hasta ahora)
+   * 
+   * @returns Array de materiales del día actual
+   * @throws {Error} Si falla la query temporal
+   */
+  async getMaterialsToday(): Promise<Material[]> {
+    try {
+      const today = this._getTodayRange();
+      
+      const q = query(
+        this.collectionRef,
+        where('uploadedAt', '>=', Timestamp.fromDate(today.startDate)),
+        where('uploadedAt', '<=', Timestamp.fromDate(today.endDate))
+      );
+
+      const snapshot = await getDocs(q);
+      
+      return snapshot.docs.map(doc => 
+        this._transformFirebaseToMaterial(doc.id, doc.data())
+      );
+    } catch (error) {
+      throw this._handleFirebaseError(error, 'getMaterialsToday');
+    }
+  }
+
+  /**
+   * Obtiene materiales de los últimos 2 días (48 horas hacia atrás)
+   * 
+   * @returns Array de materiales de las últimas 48 horas
+   * @throws {Error} Si falla la query temporal
+   */
+  async getMaterialLast2Days(): Promise<Material[]> {
+    try {
+      const range = this._getLastNDaysRange(2);
+      
+      const q = query(
+        this.collectionRef,
+        where('uploadedAt', '>=', Timestamp.fromDate(range.startDate)),
+        where('uploadedAt', '<=', Timestamp.fromDate(range.endDate)),
+        orderBy('uploadedAt', 'desc')
+      );
+
+      const snapshot = await getDocs(q);
+      
+      return snapshot.docs.map(doc => 
+        this._transformFirebaseToMaterial(doc.id, doc.data())
+      );
+    } catch (error) {
+      throw this._handleFirebaseError(error, 'getMaterialLast2Days');
+    }
+  }
+
+  /**
+   * Obtiene materiales de la última semana (7 días hacia atrás)
+   * 
+   * @returns Array de materiales de los últimos 7 días
+   * @throws {Error} Si falla la query temporal
+   */
+  async getMaterialsLastWeek(): Promise<Material[]> {
+    try {
+      const range = this._getLastNDaysRange(7);
+      
+      const q = query(
+        this.collectionRef,
+        where('uploadedAt', '>=', Timestamp.fromDate(range.startDate)),
+        where('uploadedAt', '<=', Timestamp.fromDate(range.endDate)),
+        orderBy('uploadedAt', 'desc')
+      );
+
+      const snapshot = await getDocs(q);
+      
+      return snapshot.docs.map(doc => 
+        this._transformFirebaseToMaterial(doc.id, doc.data())
+      );
+    } catch (error) {
+      throw this._handleFirebaseError(error, 'getMaterialsLastWeek');
+    }
+  }
+
+  // ───────────────────────────────────────────────────────────
+  // MÉTODOS PRIVADOS - Helpers internos
+  // ───────────────────────────────────────────────────────────
+
+  /**
+   * Transforma documento de Firebase a tipo Material de TypeScript
+   * 
+   * @private
+   * @param id - ID del documento de Firebase
+   * @param data - Datos crudos de Firebase
+   * @returns Material tipado y transformado
+   */
+  private _transformFirebaseToMaterial(id: string, data: DocumentData): Material {
+    const fbData = data as FirebaseMaterialDTO;
     
-    private static mapDocToMaterial(doc:QueryDocumentSnapshot): MaterialRenovado {
-        const data: any = doc.data();
-          let fecha: Date | null;
-            if (data.fechaOrigen) {
-               // Si esta en firestore TimesStamp
-                 typeof data.fechaOrigen.toDate === 'function'
-                   ?  data.fechaOrigen.toDate()
-                   : new  Date(data.fechaOrigen);
-            }
+    return {
+      id,
+      title: fbData.title || 'Sin título',
+      uploadedAt: fbData.uploadedAt || Timestamp.now(),
+      uploadedBy: fbData.uploadedBy || 'Anónimo',
+      type: fbData.type || 'PDF',
+      description: fbData.description,
+      url: fbData.url,
+      status: fbData.status || 'pending',
+    };
+  }
 
-             return {
-                id:doc.id,
-                titulo: data?.titulo ?? '',
-                descripcion: data?.descripcion_extract ?? data?.descripcion ?? '',
-                archivoURL: data?.archivoURL ?? null,
-                autor: data?.autor ?? null,
-                 ...data
-             };
+  /**
+   * Calcula el rango de fechas para "hoy"
+   * Desde las 00:00:00 hasta 23:59:59 del día actual
+   * 
+   * @private
+   * @returns Objeto con startDate y endDate
+   */
+  private _getTodayRange(): TimeFilterOptions {
+    const now = new Date();
+    
+    const startDate = new Date(now);
+    startDate.setHours(0, 0, 0, 0);
+    
+    const endDate = new Date(now);
+    endDate.setHours(23, 59, 59, 999);
+    
+    return { startDate, endDate };
+  }
+
+  /**
+   * Calcula el rango de fechas para los últimos N días
+   * Desde N días atrás a las 00:00 hasta ahora
+   * 
+   * @private
+   * @param days - Número de días hacia atrás
+   * @returns Objeto con startDate y endDate
+   */
+  private _getLastNDaysRange(days: number): TimeFilterOptions {
+    const now = new Date();
+    
+    const startDate = new Date(now);
+    startDate.setDate(startDate.getDate() - days);
+    startDate.setHours(0, 0, 0, 0);
+    
+    const endDate = new Date(now);
+    
+    return { startDate, endDate };
+  }
+
+  /**
+   * Maneja errores de Firebase y los transforma en errores descriptivos
+   * 
+   * @private
+   * @param error - Error capturado de Firebase
+   * @param operation - Nombre de la operación que falló
+   * @returns Error con mensaje user-friendly
+   */
+  private _handleFirebaseError(error: any, operation: string): Error {
+    const errorMessage = error.message || 'Error desconocido';
+    const errorCode = error.code || 'UNKNOWN';
+
+    // Log para debugging (solo desarrollo)
+    if (import.meta.env.DEV) {
+      console.error(`[MaterialDeployServiceR2.${operation}]`, {
+        code: errorCode,
+        message: errorMessage,
+        stack: error.stack,
+        timestamp: new Date().toISOString(),
+      });
     }
 
-          /**
-           * ===================== ===================== ===================== ===================== 
-           *                             HELPERS [ Explication for Helpers ]
-           * ===================== ===================== ===================== =====================  */
-          /* Helper: Convierte Date -> Firestore Timestamp*/
-            private static toTimeStamp(d: Date): Timestamp {
-                return Timestamp.fromDate(d);
-            }
-              /** Helper genérico: rango[inicio(start) , fin(end)] (inclusive) **/
-            static async getMaterialByDateRange(start: Date, end: Date): Promise<MaterialRenovado[]>{
-               try{
-                    let startTs = this.toTimeStamp(start);
-                         startTs = this.toTimeStamp(end);
+    // Mapeo de errores Firebase a mensajes user-friendly
+    const friendlyMessages: Record<string, string> = {
+      'permission-denied': 'No tienes permisos para acceder a los materiales',
+      'not-found': 'No se encontraron materiales',
+      'unavailable': 'El servicio de materiales no está disponible temporalmente. Intenta de nuevo en unos momentos',
+      'cancelled': 'La operación fue cancelada',
+      'deadline-exceeded': 'La operación tardó demasiado tiempo. Verifica tu conexión',
+      'resource-exhausted': 'Se alcanzó el límite de consultas. Intenta de nuevo más tarde',
+      'failed-precondition': 'Error de configuración en Firebase. Contacta al administrador',
+      'aborted': 'La operación fue interrumpida. Intenta de nuevo',
+      'out-of-range': 'Parámetros de consulta fuera de rango',
+      'unauthenticated': 'Debes iniciar sesión para acceder a los materiales',
+      'already-exists': 'El material ya existe',
+    };
 
-                    const ranke_query = query(collection(db, this.get_collectionName),
-                                    where('fechaOrigen','>=', start),
-                                    where('fechaOrigen','<=', end),
-                                    where('fechaOrigen','desc')
-                              );
-                          
-                          const snap = await getDocs(ranke_query);
-                            return snap.docs.map(d=>this.mapDocToMaterial(d));
-               }catch(error){
-                    console.log('[DespliegueMateriales-Profesor]Error al rankear la Fecha de Rango',error);
-                    throw error;
-               }
-            }
+    const friendlyMessage = friendlyMessages[errorCode] || 
+      `Error al obtener materiales en ${operation}: ${errorMessage}`;
 
+    return new Error(friendlyMessage);
+  }
 
-              /* Obtener los materiales de todos los alumnos */
-            static async getAllStudentsMaterials(): Promise<Material[]> {
-                    // Comentarlo en la aministracion de materiales de Alumno
-              try {
-                const q = query(collection(db, this.get_collectionName));
-                const snap = await getDocs(q);
-                return snap.docs.map(d => this.mapDocToMaterial(d));
-              } catch (error) {
-                console.error('[MaterialAdminService] getAllStudentsMaterials:', error);
-                throw error;
-              }
-            }
-            /*      MATERIALES FILTROS */
-               /*Filtar los materiales por últimos en subir(orden descendente) */
-            static async getMaterialsSortedByLatest(limit?: number): Promise<MaterialRenovado[]> {
-               try{
-                  const base = collection(db, this.collectionName);
-                   const qry = (typeof limit === 'number' && limit > 0)
-                       ? query(base, where('autor', '==', username), orderBy('fechaOrigen', 'desc'), limitFn(limit)):
-                         query(base, where('autor', '==', username), orderBy('fechaOrigen', 'desc'));
-                       const snap = await getDocs(qry);
-                        return snap.docs.map(d =>this.mapDocToMaterial(d));
-               }catch(error){
-                    console.error('[Administ de Servicio Profesor]: NO fue posible efectuar el filtro correspondiente');
-                    throw error;
-               }
-            }
+  /**
+   * Implementación de retry logic con exponential backoff
+   * NO USADO actualmente, pero disponible para operaciones críticas
+   * 
+   * @private
+   */
+  private async _retryWithBackoff<T>(
+    operation: () => Promise<T>,
+    maxRetries: number = MAX_RETRIES
+  ): Promise<T> {
+    let lastError: Error | null = null;
+    
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        return await operation();
+      } catch (error: any) {
+        lastError = error;
+        
+        // No reintentar en errores que no son transitorios
+        const nonRetriableErrors = [
+          'permission-denied',
+          'unauthenticated',
+          'not-found',
+          'failed-precondition',
+        ];
+        
+        if (nonRetriableErrors.includes(error.code)) {
+          throw error;
+        }
+        
+        // Exponential backoff: 1s, 2s, 4s
+        const delay = Math.pow(2, attempt) * 1000;
+        await this._sleep(delay);
+      }
+    }
+    
+    throw lastError || new Error('Operación falló después de varios intentos');
+  }
 
-               /*Filtrar los materiales por nombre de usuario (x autor) */
-            static async getMaterialsByUsername(username: string, limit?: number): Promise<MaterialRenovado[]>{
-              try{
-                const base = collection(db, this.collectionName);
-                 const q =  (typeof limit === 'number' && limit > 0)
-                    ? query(base, where('autor', '===', username),orderBy('fechaOrigen', 'desc'), limitFn(limit)):
-                      query(base, where('autor', '===', username),orderBy('fechaOrigen', 'desc'));    
-                         const snap = await getDocs(q);
-                           return snap.docs.map(d => this.mapDocToMaterial(d));
-              }catch(error){  
-                    console.error('[MaterialAdminService] getMaterialsByUsername:',error);
-                     throw error;
-              }    
+  /**
+   * Helper para delays en retry logic
+   * @private
+   */
+  private _sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+}
 
-            }
-               /*4a) El día de Hoy(00:00:00 -> 23:59:59, hora local) */
-            static async getMaterialsToday(): Promise<MaterialRenovado[]>{
-               const now = new Date();
-               const start =  new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-               const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23,59,59, 999);
-                  return this.getMaterialByDateRange(start, end);
-            }
+// ═══════════════════════════════════════════════════════════
+// 5. EXPORTACIÓN
+// ═══════════════════════════════════════════════════════════
+/**
+ * Factory function para crear instancia del servicio
+ * Permite dependency injection si se necesita en el futuro
+ */
+export const MaterialDeployServiceR2 = (): MaterialDeployServiceR2 => {
+  return new MaterialDeployServiceR2();
+};
 
-             /** 4b) 2 Días previos: Los días completos anteriores a Hoy(ayer y antier) */
-            static async getMaterialLast2Days(): Promise <MaterialRenovado[]> {
-                const todayStart = new Date();
-                 todayStart.setHours(0,0,0,0); //Inicio de hoy
-                  const end = new Date(todayStart.getTime() -1); // fin de ayer
-                  const start = new Date(todayStart,getTime() -2 * 24 * 60 * 60 * 1000)   // inicio de los 7 dias
-
-                    return this.getMaterialByDateRange(start,end);
-            }
-               
-               /*4c La semana pasada: 7 dias completos anteriores a hoy(excluye hoy)  */
-            static async getMaterialsLastWeek(): Promise <MaterialRenovado[]>{
-                const todayStart = new Date();
-                 todayStart.setHours(0,0,0,0);
-
-                   const end = new Date(todayStart.getTime() -1);
-                   const start = new Date(todayStart.getTime() -7 *24 *60 *60 *1000);
-
-                      return this.getMaterialByDateRange(start,end);
-            }
-              
-           // Forma de uso en el store, para iniciar y reactivar las variables reactivas y estado
-            
-            //  obtener todo
-          // const todos = await MaterialAdminService.getAllStudentsMaterials();
-          
-          // últimos 10 materiales
-          /*const ultimos10 = await MaterialAdminService.getMaterialsSortedByLatest(10);
-          
-          // materiales del usuario 'maria.romero'
-          const deMaria = await MaterialAdminService.getMaterialsByUsername('maria.romero');
-         
-          // materiales subidos hoy
-          const hoy = await MaterialAdminService.getMaterialsToday();
-          
-          // materiales de los 2 días previos (ayer + anteayer)
-          const dosPrevios = await MaterialAdminService.getMaterialsLast2Days();
-          
-          // materiales de la semana pasada (7 días anteriores, excluyendo hoy)
-          const semanaPasada = await MaterialAdminService.getMaterialsLastWeek(); */
-     
-  }  
-   /*  */
+// Exportación por defecto (singleton)
+export default new MaterialDeployServiceR2();

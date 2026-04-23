@@ -1,168 +1,146 @@
- import {defineStore} from 'pinia';
- import { MaterialDeployService } from '@/services/MaterialAdmServAlumno.ts';
-  import type {Material} from '@/types';
-        // Darle una pasada al DeployService y la vista  viewMaterials_MatStore -> viewMethodsMaterials, abrir vista en siguiente de unitled
-    export const useMaterialStore = defineStore('material', {
-   	    state: () => ({
-   	   	 materials: [] as Material[],
-   	   	 loading: false,
-         error: "",
-   	   	 errorHistory: [] as string, // 📌historial de errores
-   	   	 id: "" as string | null,
-          alumno: null as any, // nuevo for fetch
-   	   	}),
+import { defineStore } from 'pinia'
+import { MaterialService } from '@/services/MaterialService'
+import type { StudentUser } from '@/types/interf.index'
 
-   	    actions: {
-          /** ----------------
-           * SETTERS
-           * ----------------*/
-            setError(msg: string){
-              this.error = msg;
+interface Material {
+  id_material: string
+  nombre_material: string
+  fechaSubida: string
+  size?: number
+  status?: 'approved' | 'pending' | 'rejected'
+  url?: string
+  uid_alumno: string
+}
 
-              // 📌Traza de errores en Consola
-               console.error("[MaterialStore] Error: ", msg);
+interface MaterialState {
+  studentMaterials: Material[]
+  studentProfile: StudentUser | null
+  loading: boolean
+  error: string
+  message: string
+}
 
-               this.errorHistory.push(
-                  `${new Date().toISOString() - {msg}}`
-               );
-            },
+export const useMaterialStore = defineStore('materials', {
+  state: (): MaterialState => ({
+    studentMaterials: [],
+    studentProfile: null,
+    loading: false,
+    error: '',
+    message: ''
+  }),
 
-            cleanError(){
-              this.error = "";
-            },
+  getters: {
+    isLoading: (state): boolean => state.loading,
+    hasError: (state): boolean => state.error !== '',
+    materialCount: (state): number => state.studentMaterials.length,
+    
+    approvedMaterials: (state): Material[] => {
+      return state.studentMaterials.filter(m => m.status === 'approved')
+    },
 
-            clearMaterials(){
-              this.materials = [];
-            },
+    pendingMaterials: (state): Material[] => {
+      return state.studentMaterials.filter(m => m.status === 'pending')
+    }
+  },
 
-            setMaterials(list: Material[]){
-               this.materials = [];
-            },
+  actions: {
+    // ═══════════════════════════════════════════════════════════════════
+    // FETCH STUDENT MATERIALS
+    // ═══════════════════════════════════════════════════════════════════
+    async fetchStudentMaterials(uid: string): Promise<void> {
+      this._startLoading()
 
-            setId(id: string | null){
-               this.id = id;
-            },
-             /* ----------------
-             *   ACTIONS
-            * ---------------- */
-       	   	async fetchMaterials(){
-       	   	 	this.loading = true;
-              this.cleanError();
-       	   	 	   try{
-                    this.setMaterials(
-                         await MaterialDeployService.getAllMaterialsEduc()
-                    );
-       	   	 	   }catch(err: any){
-       	   	 	   	  this.error = err.message;
-       	   	 	   }finally{
-       	   	 	   	 this.loading = false;
-       	   	 	   }
-       	   	},
-       	   	/*Metodo creado el [07/Oct/2025]*/
-            async guardarMaterialesYActualizar(material: Material) {
-       	   	 	this.loading = true;
-              this.cleanError();
-       	   	 	  try{
-       	   	 	  	 await MaterialDeployService.saveMaterialsEduc(material);
-                    // 🔄 Actualizar lista después de guardar
-                   this.setMaterials(
-                       await MaterialDeployService.getAllMaterialsEduc()
-                   );
+      try {
+        this._validateUid(uid)
 
-       	   	 	  }catch(err: any){
-       	   	 	  	  this.setError(err.message)
-       	   	 	  }finally{
-       	   	 	   	 this.loading = false;
-       	   	 	  }
-       	   	},
+        // Fetch materials and profile in parallel
+        const [materials, profile] = await Promise.all([
+          MaterialService.getMaterialsByStudentId(uid),
+          MaterialService.getStudentProfile(uid)
+        ])
 
-            async guardarMateriales(material: Material) {
-              this.loading = true;
-              this.cleanError();
-                try{
-                   const resultado = await MaterialDeployService.saveMatererials(material);
-                    if(resultado){
-                      console.log('Se guardado del material fue exitoso');
-                    }else {
-                      console.log('No se guardó el material. Verifica la seleccion.');
-                      }
-                }catch(err: any){
-                    this.setError(err.message)
-                }finally{
-                   this.loading = false;
-                }
-            },
+        this.studentMaterials = materials
+        this.studentProfile = profile
+        this.message = 'Materiales cargados correctamente'
 
-       	   	async obtenerMaterialPorId(id: string) {
-                this.loading = true;
-                this.cleanError();
-       	   	 	  try{
-       	   	 	  	 const material = await MaterialDeployService.getMaterialsEducById(id);
-                   console.log(`[Estado-Material] cargado por UUID: ${id}`, material);
-                     return material;
-       	   	 	  }catch(err: any){
-                  this.setError(err.message);
-       	   	 	  }finally{
-                   this.loading = false;
-                }
-       	   	},
-            /**
-             * Habilitar unicamente, si se desea refactorizar la vista, 
-             * activa el compentario compuesto de la ln. 84  Fecha: [08/Oct/2025]
-             * Traer materiales de Forma individual(por alumno) **/
-            /*async fetchMaterialesPorAlumno(uid: string){
-               this.loading = true;
-               this.error = null;
-               const auth_store = useAuthStore();
-               const profile_store = useAuthStore();
+      } catch (error: any) {
+        this._handleError(error, 'Error al cargar los materiales')
+        throw error
+      } finally {
+        this._stopLoading()
+      }
+    },
 
-                try{
-                  if (!auth_store.uid || auth_store!== uid) {
-                   throw new Error('El usuario autenticado no coincide con el material solicitado');
-                  }
-
-                 const materiales = await MaterialDeployService.obtenerMaterialPorId(uid);
-                  if (!materiales || materiales.length === 0) {
-                     throw new Error('No existen materiales subidos en la sesión');
-                  }
-
-                        const perfil = await profile_store.fetchProfileUno(uid);
-
-                      this.materials = materiales;
-                         this.alumno = perfil;
-                }catch(error: any){
-                  this.error = error.message || 'El Perfil es desconocido al cargar materiales.';
-                  console.error('Traza de Error: [',this.error,']');
-                }finally{
-                   this.loading = false;
-                }
-              }, */
-
-    	   	async eliminarLosMateriales(id: string) {
-              this.loading = true;
-              this.cleanError();
-    	   	 	  try{
-    	   	 	  	 await MaterialDeployService.deleteMaterialsEduc(id);
-                    console.log(`El Material con UUID: ${id} fue eliminado correctamente`);
-
-                    // actualizar la lista después de eliminar 
-                     this.setMaterials(
-                        await MaterialDeployService.getAllMaterialsEduc()
-                     );
-    	   	 	  }catch(err: any){
-                this.cleanError();
-    	   	 	  }finally{
-                 this.loading = false;
-              }
-    	   	}
-   	    },
-
-        getters:{
-          hasError: (state) => state.error !== "",
-          materialCount: (state) => state.materials.length,
-          materialById: (state) => {
-             return (id: string) => 
-                state.materials.find((m)=> m.id === id ) || null;
-          },
+    // ═══════════════════════════════════════════════════════════════════
+    // DOWNLOAD MATERIAL
+    // ═══════════════════════════════════════════════════════════════════
+    async downloadMaterial(materialId: string): Promise<void> {
+      try {
+        if (!materialId?.trim()) {
+          throw new Error('ID de material inválido')
         }
-    });
+
+        await MaterialService.downloadMaterial(materialId)
+        this.message = 'Material descargado correctamente'
+
+      } catch (error: any) {
+        this._handleError(error, 'Error al descargar el material')
+        throw error
+      }
+    },
+
+    // ═══════════════════════════════════════════════════════════════════
+    // REFRESH MATERIALS
+    // ═══════════════════════════════════════════════════════════════════
+    async refreshMaterials(): Promise<void> {
+      if (!this.studentProfile?.uid) {
+        throw new Error('No hay perfil de estudiante cargado')
+      }
+
+      await this.fetchStudentMaterials(this.studentProfile.uid)
+    },
+
+    // ═══════════════════════════════════════════════════════════════════
+    // UTILITY METHODS
+    // ═══════════════════════════════════════════════════════════════════
+    clearError(): void {
+      this.error = ''
+    },
+
+    clearMessage(): void {
+      this.message = ''
+    },
+
+    clearAll(): void {
+      this.studentMaterials = []
+      this.studentProfile = null
+      this.error = ''
+      this.message = ''
+    },
+
+    // ═══════════════════════════════════════════════════════════════════
+    // PRIVATE HELPERS
+    // ═══════════════════════════════════════════════════════════════════
+    _startLoading(): void {
+      this.loading = true
+      this.error = ''
+      this.message = ''
+    },
+
+    _stopLoading(): void {
+      this.loading = false
+    },
+
+    _handleError(error: any, defaultMessage: string): void {
+      const errorMessage = error?.message || defaultMessage
+      this.error = errorMessage
+      console.error(`[MaterialStore] ${defaultMessage}:`, error)
+    },
+
+    _validateUid(uid: string): void {
+      if (!uid?.trim()) {
+        throw new Error('UID de estudiante es requerido')
+      }
+    }
+  }
+});

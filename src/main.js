@@ -1,37 +1,39 @@
-import { createApp } from 'vue'
-import { createPinia } from 'pinia'  // # Aniadir pinia
-import { initializeFirebaseStorage } from '@/public/initializeFirebaseConf.js'  //configuracion Firebase centralizado
-import router from './router'
-import App from './App.vue'  
+import { createApp } from 'vue';
+import router from '@/router/index.js';
+import { initializeFirebaseStorage } from '@/config/initializeFirebaseConf.ts'; //configuracion Firebase centralizado
+import { createPinia} from 'pinia';  // # Aniadir pinia
+import '@/assets/styles/materialColors.css';
+import App from '@/App.vue';
  
   // Inicializacion de Firebase
  const { auth, db, storage } = initializeFirebaseStorage();
- 	
+
+
  // modulos de Pinia & Vue
  const pinia = createPinia();
  const app   = createApp(App);
 
-  // import './assets/styles/main.css'
- // console.log('Pinia antes de usar:' ,pinia)
-
-  // Iniciar Ambos modulos 
  app.use(pinia);
- app.use(router);
+  // console.log('Nacio el edo de Autorizacion: ', pinia);
+ // console.log('Habilitar Pinia', enabled);
 
   // Iniciar la App de montaje
- app.mount('#app');
-    
-  // Inicializar el estado de autentificacion
+ // import {useAuthStore3} from '@/stores/authStore3.ts';
 
-  // Verificar si existe la version activa
-  // createApp(App).use(router).mount('#app')
-  
-   // const auth_firebase = useAuthStore(db);
-  // useAuthStore.login(correo@dominio.com,'12345');
-   
-   //habilitar unicamente para ver si conecta con Firebase
-  /*authStore.getCurrentUser().then(()=>{
-  	 console.log('Verficado');
-  }).catch((error)=>{
-  	 console.log('No fue Verficado.');
-  })*/
+ // const authStore3 = useAuthStore3();
+ //  const result = await authStore3.initializeFirstUser();
+ //  console.log('[Primer Uso] Credenciales:', result);
+  // Iniciar Ambos modulos 
+ app.use(router);
+ app.mount('#app');
+
+
+   //  o bien: F(n) de apoyo Alternativo, deberia ayudar, y enviar de inmediato al primer acceso
+ /* async  function sysInitialization() {
+      const authStore3 = useAuthStore3();
+       await authStore3.initializeFirstUser();
+      authStore3.initAuthListener();
+      Al iniciar su primera creacion, no ingresa en el metodo. En consec, la inter. no tiene sentido
+   }*/
+
+// npm install -D tailwindcss@latest postcss@latest autoprefixer@latest [ready]

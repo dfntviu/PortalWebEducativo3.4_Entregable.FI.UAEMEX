@@ -1,73 +1,176 @@
 <template>
-   <h1>Hola, desde App.vue con Vite</h1>
-   <!-- Se encarga de la gestiona del control de acceso en grupo de vistas(Layout) basadas segun su role de usuario -->
-  <nav>
-   <!--  <router-link to="/encab-1">1</router-link> |
-    <router-link to="/encab-2">2</router-link> |
-    <router-link to="/encab-3">3</router-link> | -->
-     <!-- Mostrar el navbar según el rol del usuario -->
-    <LayoutNavBarRole2 v-if="role === 'profesor'"/>
-    <LayoutNavBarRole1 v-else-if="role === 'alumno'"/>
-     <router-view/>
-  </nav>
+    <div class="app" :class="{'dark-mode': isDarkMode}">
+      <div class="institucional-header">
+        <img src="./assets/logo.fi-uaemex" id="logo-univ" alt="">
+        <span class="institucional-name">
+            Facultad de Ingenería - Universidad Autonóma del Estado de México
+        </span>
+      </div>
+
+      <LayoutNavBar/>
+
+      <!-- ========================== -->
+      <!--      CONTENIDO PRINCIPAL   -->
+      <!-- ========================== -->
+      <main class="main-content">
+         <RouterView/>
+      </main>
+        
+      <!-- ========================== -->
+      <!--      PIE DE PAGINA       -->
+      <!-- ========================== -->
+       <footer   class="app-footer">
+           <p>&copy; {{currentYear}} Portal Web Educativo FI-UAEMEX</p>
+       </footer>
+    </div>
 </template>
-<!-- Seguir el flujo natural de cualquier Sistema.-->
- <script setup lang="ts">  // Code_new: 2025-Nov-02
-  import { ref, watchEffect } from 'vue';
-  import  LayoutNavBarRole2  from '@/components/LayoutNavBarRole2.vue';
-  import  LayoutNavBarRole1  from '@/components/LayoutNavBarRole1.vue';
-  // import { useAuthStore } from '@/stores/authStore.ts';
-  import {useEmpSysStore} from '@/stores/emptySystemStore.ts';
-  import { useRouter } from 'vue-router';
-    /*import HeaderOne from '@/components/HeaderOne.vue';
-    import HeaderTwo from '@/components/HeaderTwo.vue';
-    import HeaderThree from '@/components/HeaderThree.vue';*/
-   
-  const initAuthSys = useEmpSysStore();
-  const routing_rol = useRouter();
+<script setup lang="ts">  // Code_new: 2025-Nov-02
+  import { computed, onMounted } from 'vue';
+  // import { useAuthStore3 } from '@/stores/authStore3.ts'; 
+  import LayoutNavBar from '@/components/LayoutNavBar.vue';
+  
+  // ===============
+  //    COMPOSABLES
+  // ===============
+  // const authStore = useAuthStore3();
 
-  const role = ref<string | null>(initAuthSys.role);
+  // =======================
+  //    COMPUTED PROPERTIES
+  // =======================
+   // const isAuthenticated = computed(()=> authStore.isAuthenticated);
+    
+    /**
+     * Obtiene el Rol del Usuario
+     * */
+     // const userRole = computed(()=>authStore.role);
 
-   watchEffect(()=> {
-      if (!initAuthSys.isAuthenticated){ 
-          // Si no se esta autenticado regresa al inicio
-          routing_rol.push('/view-login-dep-init');  
-        } else if(!role.value) {
-          // Si no fue seteado el rol, regresa al inicio
-          routing_rol.push('/view-login-dep-init');
-              // console.log('boom');  
-        }
-   });
+     /**
+      * Mapea el Rol del store al formato navbar
+      * 'alumno' → 'student'
+      * 'professor' → 'teacher'
+      *  */
+    /*const  navBarRole = computed(()=> {
+       if (userRole.value === 'alumno') return 'student';
+        if( userRole.value === 'alumno') return 'teacher';
+          return 'student';  // fallback
+    });*/
 
-   /*role.value = authStore.role; -- sincroniza con el store en tiempo real --
-  if (!authStore.isAuthenticated || !role.value) {
-    routing_rol.push('/view-login-dep-init');
-  }*/
+    /**
+     * Estado en Dark Mode(A posteriori, para futuras integraciones) 
+     * */
+    const isDarkMode = computed(()=> false);  // O bien, preferenias de la comunidad estudiantil.
 
+     /**
+      * Año actual para el footer
+      * */
+     const currentYear = computed(()=> new Date().getFullYear());      
+
+   // =====================
+   //     CICLO DE VIDA  
+   // =====================
+    onMounted(async()=>{
+      isDarkMode;
+        /*if (authStore.isLoading) {
+            await authStore.checkAuthState();
+        }*/
+    });
+
+    /** 24/01/2026
+     No seguire depurando el proyecto hasta tomar la desicion informada y constatar con un 
+    experto. No es posible correr el riesgo por medio de switch controlado, o cualq.
+    otra tecnica q no se tenga la exp. Pues tengo la intuicion de que es posible salvarse
+    corrigiendo con precision tecnica en tailwind.config.js y tsconfig.json
+     Cambiar cualquier parametro sin conocer sus repercuciones podria afectarlo mas
+     HASTA  garantizar su veracidad técnica. **/
  </script>
 
  <style scoped>
   #app {
-    font-family: Avenir, Helvetica, Arial, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    text-align: center;
-    color: #2c3e50;
-  }
-  h1 {
-    color: #42b983;
-    text-align: center;
-  }
-  nav {
-    padding: 30px;
+     min-height: 100vh;
+     display: flex;
+     flex-direction: column;
+     background-color: #f7fafc;
+     transition: background-color 0.3s ease;
   }
 
-  nav a {
-    font-weight: bold;
-    color: #2c3e50;
+  #app.dark-mode {
+     background-color: #1a202c;
+     color: #e2e8f0;
   }
 
-  nav a.router-link-exact-active {
-    color: #42b983;
+  /*==========================
+      ENCABEZADO INSTITUCIONAL
+    ==========================*/
+  .institucional-header{
+     display: flex;
+     align-items: center;
+     gap: 1rem;
+     background-color: #006400; /*Verde Institucional*/  
+     color: #ffffff;
+     padding: 0.75rem 2rem;
+     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
   }
+
+  #logo-univ{
+    height: 60px;
+    width: auto;
+  }
+
+  .institucional-name{
+    font-size: 0.95rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+      /*** ==========================
+            CONTENIDO PRINCIPAL   
+           ========================== ***/
+  .main-content{
+    flex: 1;
+    width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 2rem;
+  }
+
+  @media (max-width: 768px){
+     .main-content{
+        padding: 1rem;
+     }
+  }
+
+  /*================
+        FOOTER
+    ================*/
+  
+  .app-footer{
+    background: white;
+    border-top: 1px solid #e2e8f0;
+    padding: 1.5rem 2rem;
+    text-align: center;
+    color: #718096;
+    font-size: 0.875rem;
+  }
+
+  #app.dark-mode .app-footer{
+    background: #2d3748;
+    border-top-color: #4a5568;
+    color: #cbd5e0;
+  }
+   
+    /*======================
+        HELPERS RESPONSIVOS
+      ======================*/
+    .d-none{
+      display: none !important;
+    }
+
+    .d-lg-block {
+      display: none  !important;  
+    }
+
+    @media (min-width: 992px) {
+      .d-lg-block {
+        display: flex !important
+      }
+    }
 </style>
