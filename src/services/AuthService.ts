@@ -13,7 +13,11 @@
 
  	export class AuthService {
   	
+    /*El usuario con el uid: 'TyucoqwY0Bb5fg7QaK8qyaYPA5W2' fue bloqueado
+    Mientras se terminaba de ajustar la f(n)->changePasswordStudent
+    paara cambiar la contraseña*/
   	 /**
+      * 
   	  * Verifica si existe algún usuario en el Sistema
   	  * Útil para determinar si es la primera inicializacion
   	  * */
@@ -40,7 +44,7 @@
 	  	 	 	 getDocs(studentsQuery)
 			  ]);
 
-				 return teacherSnapshot.empty || studentsQuery.empty;
+				 return !teacherSnapshot.empty || !studentsQuery.empty;
   	  }catch(error){
   	      console.error('Error verificando existencia de usuarios', error);
   	      throw new Error('Error al verficar el Sistema');
@@ -155,14 +159,17 @@ console.log('[AuthService] email:', email, 'pwd:', password);
 	/**
      * Cierra la Sesion actual
      * */
-	async logout(){
+	async logout(): Promise <void>{
      console.log('Cerrando Perímetro de Seg. de Firebase');
     try{
 		const auth = getAuth();
-			await signOut(this.auth);
+       await signOut(auth);
+			/*const res =*/ 
+      // console.log('= ',res);
+      // return auth;
 		}catch(error: any){
 		    console.error('Error al cerrar la Sesión:',error);
-		    throw new Error('Error al cerrar sesión: ',error.message);
+		    throw new Error( `Error al cerrar sesión: ${error.message}` );
 		}
 	}
 

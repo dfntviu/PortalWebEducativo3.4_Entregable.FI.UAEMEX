@@ -1,5 +1,5 @@
 // stores/authStore.ts
-import { defineStore, storeToRefs} from 'pinia';
+import { defineStore, storeToRefs, getActivePinia} from 'pinia';
 // import { getActivePinia } from 'pinia';
 import { ref, computed } from 'vue';
 import {doc,getDoc} from 'firebase/firestore';
@@ -8,6 +8,7 @@ import { initializeFirebaseStorage } from '@/config/initializeFirebaseConf.ts';
 import {  AuthService} from '@/services/AuthService.ts';
 import { RoleFirstUsingService } from '@/services/CloseBoostrap/FirstUsingClSys.ts';
 import type { ProfileTeacher, ProfileStudent, UserRole } from '@/interfaces/interfacefVUn';
+import { useRouter } from 'vue-router';
 
 
 /**
@@ -24,24 +25,24 @@ export const useAuthStore3 = defineStore('auth', () => {
   console.log('Haz llegado al primer alm. de Autenticacion: ', useAuthStore3);
   // =====================================================
   // ESTADO
-  // =====================================================
+  // =====================================================}
   
   // Estado de carga
-  const loading = ref<boolean>(false);
+const loading = ref<boolean>(false);
   const error = ref<string | null>(null);
   
   // Usuario de Firebase Auth
   const currentUser = ref<User | null>(null);
-  
+
   // Perfil del usuario (teacher o student)
   const userProfile = ref<ProfileTeacher | ProfileStudent | null>(null);
-  
+
   // Rol del usuario
   const userRole = ref<UserRole | null>(null);
   // Esta interfaz no esta guardando nada, por lo que nunca compara en LayoutNBr
   // Estado de autenticación
   const isAuthenticated = ref<boolean>(false);
-  
+
   // Flag para saber si se completó la inicialización
   const isInitialized = ref<boolean>(false);
     // 26/02/2026
@@ -50,16 +51,16 @@ export const useAuthStore3 = defineStore('auth', () => {
 
   // =====================================================
   // GETTERS
-  // =====================================================
+  // =====================================================}
   
   const userId = computed(() => currentUser.value?.uid || null);
-  
+
   const userEmail = computed(() => currentUser.value?.email || null);
-  
+
   const userName = computed(() => userProfile.value?.name || '');
-  
+
   const isTeacher = computed(() => userRole.value === 'teacher');
-  
+
   const isStudent = computed(() => userRole.value === 'student');
   const role = computed(() => userRole.value);
     // const email = computed(() =>userProfile.email);
@@ -75,13 +76,13 @@ export const useAuthStore3 = defineStore('auth', () => {
    * Inicializa el listener de autenticación de Firebase
    * Debe llamarse una sola vez al inicio de la aplicación
    */
-
+  //Metodo Importante, pero debe mejorarse genericamente
   onAuthStateChanged(getAuth(), (firebaseUser) => {
     currentUser.value = firebaseUser ?? null;
   });
   // uid de la sesion personal de Firebase del Usuario
   const uid_auth = computed((): string | null => currentUser.value?.uid ?? null);
-
+  // Tiene doble quitar uno
   async function initAuthListener(): void {
     onAuthStateChanged(auth, async (user) => {
       try {
@@ -123,7 +124,7 @@ export const useAuthStore3 = defineStore('auth', () => {
     });
   }
   /*F(n) de Test para obtener el uid del autor de firebase [solo usar para probar] ****/
-  async function getUid(): void{
+  async function getUid(): void {
     try{  //NUNCA inicia la f(n), modificarla o bien depurarla para factorizarla y ajustarla para los stores que se necesiten
       const autenticate = await authService.getCurrentUser();
       console.log('guarde el dato de auth..');
@@ -218,15 +219,42 @@ export const useAuthStore3 = defineStore('auth', () => {
       /**
        * Segmento f(n) vital para el registro de rol 'student'***/
       if (teacherSnap.exists()) {
+      const roleInDoc = teacherSnap.data().role;
+    // Si el doc dice 'student', no es profesor
+      if (roleInDoc === 'teacher') {
           userRole.value = 'teacher';
-            console.log('[authStore3] userRole seteado:', userRole.value);
       } else {
           const studentSnap = await getDoc(doc(db, 'student_register', user.uid));
-          if (studentSnap.exists()) {
-              userRole.value = 'student';
-          }
-            console.log('[authStore3] user.uid:', user.uid);
+          if (studentSnap.exists()) userRole.value = 'student';
       }
+      } else {
+          const studentSnap = await getDoc(doc(db, 'student_register', user.uid));
+           if (studentSnap.exists()) userRole.value = 'student';
+    }
+      // }
+     /** if (teacherSnap.exists()) {
+          const roleInDoc = teacherSnap.data().role;
+           if (roleInDoc === 'teacher') {
+             userRole.value = 'teacher'
+           } else {
+             const studentSnap = await getDoc(doc(db, 'student_register', user.uid));
+             if (studentSnap.exists()) userRole.value ='student';
+           }
+          /*userRole.value = 'teacher';
+            console.log('[authStore3] userRole seteado:', userRole.value);*
+      } else {
+        /*  const studentSnap = await getDoc(doc(db, 'student_register', user.uid));
+          if (studentSnap.exists()) {
+              userRole.value = 'student';  *
+         const studentSnap = await getDoc(doc(db, 'student_register', user.uid));
+            if (studentSnap.exists()) userRole.value = 'student';
+               //linea nueva:[26/05/08] Si no existe uid_nuevo dara acceso mal, se hara nulo, y mostrara incosistencia
+          } else {  
+              const studentSnap = await getDoc(doc(db, 'student_register', user.uid));
+             if (studentSnap.exists()) userRole.value = 'student';
+            // throw new Error('ERROR: No ha sido HALLADO/ENC eL perfil del usuario.');
+            // console.log('[authStore3] user.uid:', user.uid);
+          }  **/
 
       isAuthenticated.value = true;  // *chge **
       // Solo retornamos éxito
@@ -248,25 +276,32 @@ export const useAuthStore3 = defineStore('auth', () => {
   /**
    * Cierra la sesión actual
    */
-  async function logout(): Promise<{
-    success: boolean;
-    message: string;
-  }> {
+  async function logout(){
+    /*success: boolean;
+    message: string;*/
+  // {
     try {
       loading.value = true;
-      error.value = null;
+        error.value = null;
       
-      this.uid_auth.value = null;
+      const exit = await authService.logout();
+      console.log('Cierra de Sesión, CONFIRMADO...');
+
+      const pinia = getActivePinia();
+      pinia?._s.forEach(store => store.$reset?.());
+
+       this.uid_auth = null;
       this.isAuthenticated = false;
-      
-      await authService.logout(auth);
-      
+      console.log('Estado limpiado - ES-AUTENTICADO: [', this.isAuthenticated,']');
       // Limpiar estado
       resetState();
+
+      await router.push({name: 'viewLoginMultUser'});
+      // console.log('An. de Salida ',exit);
       
       return {
         success: true,
-        message: 'Sesión cerrada exitosamente'
+        message: 'Sesión cerrada exitosamente',
       };
     } catch (err: any) {
       error.value = err.message;
@@ -322,16 +357,6 @@ export const useAuthStore3 = defineStore('auth', () => {
   // UTILIDADES
   // =====================================================
   
-  /**
-   * Resetea todo el estado del store
-   */
-  function resetState(): void {
-    currentUser.value = null;
-    userProfile.value = null;
-    userRole.value = null;
-    isAuthenticated.value = false;
-    error.value = null;
-  }
 
   /**
    * Limpia el error actual
@@ -342,6 +367,19 @@ export const useAuthStore3 = defineStore('auth', () => {
     // 26/02/2026
   function setRole(role: 'student' | 'teacher') {
     this.currentRole.value = role;
+  }
+
+  /**
+   * Resetea todo el estado del store
+   */
+  function $reset() {
+    loading.value = false;
+    error.value = null;
+    currentUser.value = null;
+    userProfile.value = null;
+    isAuthenticated.value = false;
+    isInitialized.value = false;
+    currentRole.value = '';
   }
 
   // console.log('Cbio Vbe Usuario Actual '. currentUser.value);
@@ -369,7 +407,6 @@ export const useAuthStore3 = defineStore('auth', () => {
     isStudent,
     role,
     // profile,
-
     // Acciones
     initAuthListener,
     checkSystemInitialization,
@@ -379,8 +416,10 @@ export const useAuthStore3 = defineStore('auth', () => {
     handleLogout,
     reloadProfile,
     clearError,
-    resetState,
-    getUid
+    getUid,
+    // -- Limpia todos los reacts & computados --
+    $reset 
+    // resetState, el anterior esta completo
   };
 });
 

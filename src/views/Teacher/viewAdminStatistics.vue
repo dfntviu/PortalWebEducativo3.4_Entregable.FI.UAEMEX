@@ -1,7 +1,7 @@
-
  <script setup lang="ts">
-	import { ref, computed, onMounted, onUnmounted } from 'vue';
-	import { useStatisticsAdmStore } from '@/stores/statisticsAdmStore.ts';
+	import { ref, computed, watch, onUnmounted } from 'vue';
+	import {storeToRefs} from 'pinia';
+	import { useStatisticsAdmStore } from '@/stores/statisticsAdmStore.ts'; 
 	import { useAuthStore3 } from '@/stores/authStore3.ts';
 
 	// ════════════════════════════════════════════════
@@ -10,6 +10,10 @@
   // console.log('Leyendo correctamente la vista.');
  const  authStore = useAuthStore3();
  console.log('Vista corrriendo satisfactoriamente..');
+ 	// Proviene de Auth, sol mediante authStore lleva uid_auth consigo
+ const {currentUser} = storeToRefs(authStore);
+ // console.log('Que tengo? ', currentUser.value);
+
  const statsStore = useStatisticsAdmStore();
  console.log('[Almacen-Estadistícas]:',statsStore);
  // console.log('Error corregido correctamente..');
@@ -31,7 +35,7 @@
  	   return statsStore.lastFetch.toLocaleTimeString('es-MX', {
  	 	  hour: '2-digit',
  	 	  minute: '2-digit',
- 	   	secod: '2-digit',
+ 	   	second: '2-digit',
  	   });
     });
     console.log('contenido de Carga:' , statsStore.loading);
@@ -58,10 +62,19 @@
 	 * Carga inicial de todas las metricas en paralelo.
 	 * El store respeta el cache, no recarga con los datos recientes
 	 * */
-	onMounted( async () => {
-		const profesorId = authStore.currentUser?.uid ?? '';
-		  await statsStore.loadAll(profesorId);
-	});
+	watch(
+  () => currentUser.value?.uid,
+  async (uid) => {
+    console.log('[AdminStats] watch uid →', uid);
+    if (!uid) return;
+    await statsStore.loadAll(uid);
+    console.log('[AdminStats] post-loadAll error →', statsStore.error);
+    console.log('[AdminStats] adminMetrics →', statsStore.adminMetrics);   
+console.log('[AdminStats] teacherMetrics →', statsStore.teacherMetrics); 
+console.log('[AdminStats] dailySummary →', statsStore.dailySummary);   
+  },
+  { immediate: true }
+);
 
 	/**
 	 * limpieza al desmontar.
@@ -70,7 +83,6 @@
 	onUnmounted(() => {
 		statsStore.resetState();
 	});
-
  </script>
 
 <template>
@@ -148,22 +160,22 @@
 			 			<h2 class="users-heading"><span>👥</span> Usuarios
 			 			</h2>
 
-			 			<div class="stats-grid stats-grid-3">
-			 				<div class="stat-card stat-card__total">
-			 					<span class="stat-card stat-card__label">Total de Usuarios</span>
-			 					<span class="stat-card_label">Total de usuarios</span>
+			 			<div class="stats-grid stats-grid--4">
+			 				<div class="stats-card stat-card__total">
+			 					<span class="stats-card__label">Total de Usuarios</span>
+			 					<span class="stats-card__value">{{(statsStore.adminMetrics?.totalStudents ?? 0) + (statsStore.adminMetrics?.totalTeachers ?? 0)}}</span>
 			 				</div>
 
-				 			<div class="stat-card">
-				 					<span class="stat-card__value">
+				 			<div class="stats-card stats-card--total">
+				 					<span class="stats-card__value">
 				 					   {{statsStore.adminMetrics?.totalStudents ?? 0}}</span>
-				 					<span class="stat-card__label">🎓Estudiantes</span>
+				 					<span class="stats-card__label">🎓Estudiantes</span>
 				 			</div>
 
 				 			<div class="stat-card">
-				 				<span class="stat-card__value">
+				 				<span class="stats-card__value">
 				 					{{statsStore.adminMetrics?.totalTeachers ?? 0}}</span>
-				 				<span class="stat-card__label">🏫 Profesores</span>
+				 				<span class="stats-card__label">🏫 Profesores</span>
 				 			</div>
 			 		 	</div>
 			 		</article>
@@ -176,31 +188,31 @@
 			 		    </h2>
 			 		    <div class="stats-grid stats-grid--4">
 				 		    <div class="stats-grid stats-card--total">
+				 		     	 <span class="stats-card__label">Total: </span>
 				 		    	 <span class="stats-card__value">
-				 		    	 	 {{statsStore.adminMetrics?.materialApproved ?? 0}}
+				 		    	 	 {{statsStore.adminMetrics?.totalMaterials ?? 0}}
 				 		     	</span>
-				 		     	 <span class="stats-card__label"> Total</span>
 				 		    </div>
 
 				 		    <div class="stats-card stats-card--approved">
 				 		    	<span class="stats-card__value">
-				 		    		{{statsStore?.materialApproved ?? 0}}
+				 		    		{{statsStore.adminMetrics?.materialsApproved ?? 0}}
 				 		        </span>
-				 		    	<span class="stats-card__label">✅ Aprobados</span>
+				 		    	<span class="stats-card__label">✅ Aprobados: </span>
 				 		     	 <span class="stats-card__rate">{{statsStore.approvalRate}}%</span>
 				 			</div>
 
 				 			<div class="stat-card stat-card--rejected">
-				 				 <span class="stats-card__value"> {{statsStore.adminMetrics?.materialRejected ?? 0}} </span>
-				 				<span class="stats-card__label">❌ Rechazados</span>
+				 				 <span class="stats-card__value"> {{statsStore.adminMetrics?.materialsRejected ?? 0}} </span>
+				 				<span class="stats-card__label">❌ Rechazados: </span>
 				 				<span class="stats-card__rate">{{statsStore.rejectionRate}}%</span>
 				 		 	</div>
 
 				 		 	<div class="stat-card stat-card--pending">
 				 				 <span class="stats-card__value"> 
-				 				   {{statsStore.adminMetrics?.materialsPending ?? 0}} 
+				 				   {{statsStore.adminMetrics?.materialsPending ?? 0}}
 				 				 </span>
-				 				<span class="stats-card__label">⌛ Pendientes</span>
+				 				<span class="stats-card__label">⌛ Pendientes: </span>
 				 				<span class="stats-card__rate">{{statsStore.pendingRate}}%</span>
 				 		 	</div>
 						</div>
@@ -234,16 +246,16 @@
 						
 						<div class="stats-grid stats-grid--3">
 							<div class="stats-card">
-								<span class="stats-card__value">{{statsStore.teacherMetrics?.inReview ?? 0}}</span>
-								<span class="stats-card__label">🔎</span>
+								<span class="stats-card__value">{{statsStore.teacherMetrics?.pendingReview ?? 0}}</span>
+								<span class="stats-card__label"> 🔎En revisión</span>
 							</div>
 							<div class="stats-card">
 								<span class="stats-card__value">{{statsStore.teacherMetrics?.pendingReview ?? 0}}</span>
-								<span class="stats-card__label">⌛</span>
+								<span class="stats-card__label"> ⌛Pendientes</span>
 							</div>
 							<div class="stats-card">
-								<span class="stats-card__value">{{statsStore.teacherMetrics?.rejectCommentsCount ?? 0}}</span>
-								<span class="stats-card__label">💬</span>
+								<span class="stats-card__value">{{statsStore.teacherMetrics?.rejectedCommentsCount ?? 0}}</span>
+								<span class="stats-card__label"> 💬Comentarios</span>
 							</div>
 						</div>
 					</article>
@@ -519,11 +531,61 @@
 
 		.stats-root--glass .stats-block__title { color: #e2e8f0; }
 
+		.stats-grid--3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+	 /*Los materiales aprobados y el total de profesores, no se muestra exactamente
+	 alineados que los elementos seguidos (sus datos son crorrectos)*/
+	.stats-grid--4 {
+	  display: grid;
+	  grid-template-columns: repeat(4, 1fr);
+	  gap: 1rem;
+	  margin-top: 0.75rem;
+	}
+	
+	.stats-grid--2 {
+	  display: grid;
+	  grid-template-columns: repeat(4, 1fr);
+	  gap: 1rem;
+	  margin-top: 0.75rem;
+	}
+
+	.stats-card {
+	  display: flex;
+	  flex-direction: column;
+	  align-items: center;
+	  justify-content: center;
+	  gap: 0.25rem;
+	  padding: 1rem 0.5rem;
+	  background: rgba(255, 255, 255, 0.05);
+	  border-radius: 0.5rem;
+	  min-height: 80px;
+	}
+
+.stats-card__value {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+	.stats-card__label {
+	  font-size: 0.75rem;
+	  opacity: 0.7;
+	  text-align: center;
+	}
+	.stats-card__rate {
+	  font-size: 0.7rem;
+	  opacity: 0.6;
+	  line-height: 1;
+	}
 		/*────────────────────────────────
 		*/
 
-		.stats-grid-3  { grid-template-rows:  repeat(3, 1fr);}
-		.stats-grid-4  { grid-template-columns: repeat(4, 1fr); }
+		/*.stats-grid-3  { grid-template-rows:  repeat(3, 1fr);}
+		.stats-grid-4  { grid-template-columns: repeat(4, 1fr); }*/
 
 		@media (max-width: 768px){
 			.stats-grid-3, .stats-grid-4 { grid-template-columns: repeat(2, 1fr); }

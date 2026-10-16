@@ -12,8 +12,8 @@ import {fileURLToPath} from 'url';
  	resolve:{
  		alias: {
  			'@': path.resolve(__dirname,'src'),
- 			'@composables': path.resolve(__dirname,'./src/composables')
- 			// '@components': path.resolve(__dirname,'components'),
+ 			'@composables': path.resolve(__dirname,'./src/composables'),
+ 			// '@components': path.resolve(__dirname,'./src/components')
  			// 'pinia': resolve(__dirname, 'node_modules/pinia/dist/pinia.mjs')
  		},
  		// dedupe: [ 'vue', 'pinia', 'vue-router' ]
