@@ -1,4 +1,4 @@
-  /**
+ /**
  * @Store ProfileStore
  * @description Store unificado para gestión de perfiles de estudiantes y profesores
  * @features
@@ -13,7 +13,7 @@
 import  {defineStore}  from 'pinia';
 import {ProfileStudentService} from '@/services/ProfileStudentService';
 import {ProfileTeacherService} from '@/services/ProfileTeacherService';
-import type { Profile } from '@/types/Profile.type.ts';
+import type { Profile } from '@/types/Profile.type';
 
   interface ProfilePhotoOptions {
     uploadPhoto: boolean;
@@ -87,9 +87,11 @@ export const useProfileStore = defineStore('profile', {
     /**
      * Nombre completo del usuario actual
      */
+    /** Profesor guarda `lname`, estudiante `apellidos`. Antes mostraba "Nombre undefined". */
     fullName: (state): string => {
       if (!state.profile) return '';
-      return `${state.profile.nombre} ${state.profile.apellidos}`;
+      const p = state.profile;
+      return [p.nombre ?? p.name, p.apellidos ?? p.lname].filter(Boolean).join(' ');
     },
 
     /**
@@ -160,7 +162,6 @@ export const useProfileStore = defineStore('profile', {
     async registerTraditional(data:{nombre:string;apellido:string;correo:string;passwd:string,cuenta:string,areaTrab:string,role: 'student' | 'teacher';uid_teacher: string| null,photoFile?: File | null;}){
         this.loading = true;
         this.error = '';
-          console.log('Ingrese a al f(n).........');
         try{  
           const user = await ProfileStudentService.createAccountEmailAndPassword(data.correo, data.passwd);
 
@@ -172,7 +173,7 @@ export const useProfileStore = defineStore('profile', {
             name: data.nombre,
             lname: data.apellido,
             email: data.correo,
-            password: data.passwd,
+            // La contraseña NO se guarda en Firestore: solo Firebase Auth la conoce.
             numCuenta: data.cuenta,
             area: data.areaTrab,
             role: data.role,
@@ -180,12 +181,7 @@ export const useProfileStore = defineStore('profile', {
           };  
             // C1 - Los valores de los atributos se reciben completos
               /*Recordando: El naming de los atribs deberan ser identicos a los atribs de la f(n) del layer1 */
-              console.log('Nombre del Profesor >', profileData.name);
-              console.log('Uid del Profesor >', profileData.uid_teacher);
-              console.log('Are de t Profesor >', profileData.area);
-              //ui o el obj.prop completo
           if (data.role === 'teacher') {
-              console.log('[Store]_ profileData ANTES de Guardar: ',JSON.parse(JSON.stringify(profileData)));
              await ProfileTeacherService.saveTeacherProfile({...profileData},  profileData.uid_teacher,data.photoFile?? null);
           } else {
                await ProfileStudentService.saveStudentProfile(profileData, user.uid);
@@ -197,32 +193,6 @@ export const useProfileStore = defineStore('profile', {
            this.loading = false;
         }
     },
-      //** new ajustar **
-   /**  async registerTraditional(data:{nomb:string,apellido:string,correo:string,passwd:string,cuenta:number,areaTr:string},uid_teacher:string) {
-            this.error = '';
-            this.message = '';
-            this.loading = true;
-            try {
-                if (!data.email || !data.password || !data.name)
-                    throw new Error('Completa todos los campos requeridos (nombre, correo y contraseña).');
-                const creadetUser = ProfileStudentServ_ts_1.ProfileStudentService.creadetUserWithEmail(data.email, data.password);
-                if (!creadetUser || !creadetUser.uid)
-                    throw new Error('Error: no se obtuvo el identificador del registro');
-                const userId = creadetUser.uid;
-                await ProfileStudentServ_ts_1.ProfileStudentService.saveStudentProfile({
-                    ...data,
-                    uid_alumno: userId,
-                });
-                this.message = 'Registro completado y perfil guardado satisfactoriamente';
-            }
-            catch (err) {
-                this.error = err.message || 'Error al registrar el usuario.';
-            }
-            finally {
-                this.loading = false;
-            }
-        },
-
     /**
      * Obtiene un estudiante por UID
      * @param uid - ID del estudiante
@@ -261,19 +231,8 @@ export const useProfileStore = defineStore('profile', {
       this.error = '';
 
       try {
-        const updateImg = await ProfileStudentService.updateStudentProfile(uid, updates, photoOptions);
-        // console.log('Origen Foto: ', updateImg.photoURL);console.log('cONTEO Foto: ', updateImg.photoCount);
+        await ProfileStudentService.updateStudentProfile(uid, updates, photoOptions);
 
-          /* Mostrar la nueva imagen en el DOM /
-          if (this.profile?.uid === uid ) {
-            this.profile = {
-               ...this.profile,
-               ...updates,
-               photoURL:  this.profile.photoURL,
-               photoCount:  this.profile.photoCount,
-            };
-         }*/
-        
         // Actualizar perfil local si es el usuario actual
         if (this.profile?.uid === uid) {
           this.profile = { ...this.profile, ...updates };
@@ -395,9 +354,8 @@ export const useProfileStore = defineStore('profile', {
 
       try {
         const teacher = await ProfileTeacherService.getTeacherById(uid);
-        if (teacher) {
-          this.profile = teacher;
-        }
+        // Se asigna también null: evita mostrar el perfil de otra sesión.
+        this.profile = teacher ? { ...teacher, uid: teacher.uid ?? uid } : null;
         return teacher;
       } catch (err: any) {
         this.error = err.message || 'Error al obtener profesor';
@@ -491,7 +449,7 @@ export const useProfileStore = defineStore('profile', {
       this.error = '';
 
       try {
-        const results = await ProfileTeacherService.getTeachersBySubject(subject);
+        const results = await ProfileTeacherService.getTeachersByArea(subject) // antes: método inexistente;
         this.searchResults = results;
         return results;
       } catch (err: any) {

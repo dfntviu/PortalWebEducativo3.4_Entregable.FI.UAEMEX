@@ -1,574 +1,438 @@
-import { initializeFirebaseStorage } from '@/config/initializeFirebaseConf.ts';
+import { initializeFirebaseStorage } from '@/config/initializeFirebaseConf';
 import { getAuth } from 'firebase/auth';
-import { collection,doc,getDoc,getDocs,addDoc,updateDoc, deleteDoc, query, where, 
-         orderBy, Timestamp, serverTimestamp, writeBatch, increment } from 'firebase/firestore';
-  import { initializeFirebaseStorage } from '@/config/initializeFirebaseConf'
- import type { Material, Comentario} from '@/interfaces/Profile.types';  //##
+import {
+  collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc,
+  query, where, orderBy, limit, Timestamp, serverTimestamp, writeBatch,
+  increment, getCountFromServer,
+} from 'firebase/firestore';
+import type { FieldValue } from 'firebase/firestore';
+import type { Material, Comentario } from '@/interfaces/Profile.types';
 
-    // interfaces temporales
-   interface EstadisticasModeracion {
-      pendingsTotal: number;
-      aprovatesTotal: number;
-      rejectedTotal: number;
-   }
-   /*No se crear la coleccion en Firestore pero la cuenta se actualiza con error*/
-   interface MaterialFirestore {
-     id?: string;
-     titulo: string;
-     materialTipo: string;
-     nombreAlumno: string;
-     alumnoId: string;
-     profesorId?: string;
-     estado: 'pendiente' | 'aprobado' | 'rechazado';
-     fechaSubida: Timestamp;
-     fechaModeracion?: Timestamp;
-     razonRechazo?: string;
-     tipoArchivo: string;
-     urlArchivo: string;
-     [key: string]: any;
-   }
+// ===============================
+//   TIPOS DEL SERVICIO
+// ===============================
+export type EstadoModeracion = 'pendiente' | 'aprobado' | 'rechazado';
 
-   interface ComentarioFirestore {
-      id?: string;
-      materialId: string;
-      profesorId: string;
-      profesorNombre: string;
-      mensaje: string;
-      destacado: boolean;
-      fechaCreacion: Timestamp;
-      fechaActualizacion: Timestamp;
-   }
+/** Conteos por estado. El store los traduce a su propio shape. */
+export interface EstadisticasModeracion {
+  pendientes: number;
+  aprobados: number;
+  rechazados: number;
+}
 
- // ========================== 
- // CONFIGURACIÓN DEL SERVICIO
- // ==========================
-  const { db } = initializeFirebaseStorage();
+/**
+ * Documento crudo de Students_Materials.
+ * Se aceptan nombres de campo alternativos porque la vista de subida
+ * (vwAdminMaterialStudent) y documentos antiguos no usan los mismos.
+ */
+interface MaterialFirestore {
+  titulo?: string;
+  materialTipo?: string;      // materia / categoría académica
+  materia?: string;
+  nombreAlumno?: string;
+  autorNombre?: string;
+  alumnoId?: string;
+  autorId?: string;
+  estado: EstadoModeracion;
+  fechaCreacion?: Timestamp;
+  fechaSubida?: Timestamp;
+  fechaModeracion?: Timestamp;
+  razonRechazo?: string;
+  tipoArchivo?: string;       // MIME, p. ej. application/pdf
+  archivoURL?: string;
+  urlArchivo?: string;
+  descripcion?: string;
+  profesorModeradorId?: string;
+  [key: string]: unknown;
+}
 
-  const COLLECTIONS = {
-     Materiales: 'Students_Materials',
-     Profesores: 'teacher_register',
-     Comentarios: 'Comments_Moderation',
-     Notificaciones:'Notifications',
-     Estadisticas: 'Moderation_Statistics'
-  } as const;
+/** Alumno con más materiales subidos (nombre null si el documento no lo guarda). */
+export interface TopStudent {
+  alumnoId: string;
+  nombre: string | null;
+  total: number;
+}
 
-  const ERROR_MSGS = {
-     MATERIAL_NO_ENCONTRADO: 'Material No Encontrado',
-     COMENTARIO_NO_ENCONTRADO: 'Comentario No Encontrado',
-     ERROR_FIREBASE:'Error al comunicarse con Firebase',
-     PERMISOS_INSUFICIENTES: 'No tienes los permisos necesarios, p/está operación',
-     DATOS_INVALIDOS: 'Los datos proporcionados son inválidos'
-  } as const;
+/** Panorama general del portal para la bienvenida del profesor. */
+export interface DashboardStats {
+  totalStudents: number;              // alumnos distintos con al menos un material
+  totalMaterials: number;
+  porEstado: EstadisticasModeracion;
+  materiaBreakdown: Record<string, number>;
+  topStudents: TopStudent[];
+}
 
-   // =================================== 
-   // GESTIÓN DE MATERIALES PENDIENTES
-   // ===================================
+interface ComentarioFirestore {
+  materialId: string;
+  profesorId: string;
+  profesorNombre: string;
+  mensaje: string;
+  destacado: boolean;
+  fechaCreacion: Timestamp;
+  fechaActualizacion: Timestamp;
+}
+
+// ==========================
+// CONFIGURACIÓN DEL SERVICIO
+// ==========================
+const { db } = initializeFirebaseStorage();
+
+const COLLECTIONS = {
+  Materiales: 'Students_Materials',
+  Profesores: 'teacher_register',
+  Comentarios: 'Comments_Moderation',
+  Notificaciones: 'Notifications',
+  Estadisticas: 'Moderation_Statistics',
+} as const;
+
+const ERROR_MSGS = {
+  MATERIAL_NO_ENCONTRADO: 'Material no encontrado',
+  MATERIAL_NO_PENDIENTE: 'El material ya fue moderado',
+  COMENTARIO_NO_ENCONTRADO: 'Comentario no encontrado',
+  COMENTARIO_VACIO: 'El comentario no puede estar vacío',
+  ERROR_FIREBASE: 'Error al comunicarse con Firebase',
+  SIN_SESION: 'No hay sesión activa. El profesor no está autenticado',
+} as const;
+
+/** Límite único de longitud de comentario (la vista lo usa vía el store). */
+export const COMENTARIO_MAX_LENGTH = 1000;
+
+export class ModerationService {
+  // ===================================
+  // MATERIALES PENDIENTES
+  // ===================================
   /**
-   * Obtiene todos los materiales pendientes de moderación
-   * @returns Promise<Material[]> Array de materiales pendientes
-   * @throws Error si falla la consulta a Firebase
+   * Obtiene los materiales en estado 'pendiente'.
+   * Sin orderBy en servidor: Firestore EXCLUYE los documentos que no tienen el
+   * campo ordenado, por eso antes la lista mostraba 4 y la estadística 5.
+   * El orden se resuelve en la vista (recientes / antiguos / autor).
    */
+  static async getPendientes(): Promise<Material[]> {
+    try {
+      const qry = query(
+        collection(db, COLLECTIONS.Materiales),
+        where('estado', '==', 'pendiente'),
+      );
+      const snapshot = await getDocs(qry);
+      return snapshot.docs.map(d =>
+        this.convertirFirestoreAMaterial(d.id, d.data() as MaterialFirestore),
+      );
+    } catch (error: any) {
+      console.error('[ModerationService] Error al obtener pendientes:', error);
+      throw new Error(`${ERROR_MSGS.ERROR_FIREBASE}: ${error?.message ?? 'Error desconocido'}`);
+    }
+  }
 
-  export class ModerationService{
+  static async aprobarMaterialEduc(materialId: string, alumnoId: string, razon?: string): Promise<void> {
+    try {
+      await this.validarMaterialPendiente(materialId);
+      const profesorId = await this.obtenerIdProfesorActual();
 
-      static async getPendientes(): Promise<Material[]> {
-        console.log('[ModerationStore]: Obteniendo materiales Pendientes');
-            // **cbio ln 78 ** A recordar cualquier orden por fecha el indice siempre sera fechaC, nunca uploadDate
-        try{
-            const materialesReference = collection(db,COLLECTIONS.Materiales);
-            const qry =  query(materialesReference, where('estado', '==', 'pendiente' ),
-                          orderBy('fechaCreacion', 'desc')
-            );
-            const snapshot = await getDocs(qry);
-            console.log('Resultado de Consulta -> ', snapshot);
-            
-            if (snapshot.empty) {
-               console.log('[ModerationServ]: No hay materiales Pendientes');
-                return [];
-            }
+      const batch = writeBatch(db);
+      batch.update(doc(db, COLLECTIONS.Materiales, materialId), {
+        estado: 'aprobado',
+        fechaModeracion: serverTimestamp(),
+        profesorModeradorId: profesorId,
+      });
+      batch.set(
+        doc(db, COLLECTIONS.Estadisticas, 'global'),
+        { totalAprobados: increment(1), ultimaActualizacion: serverTimestamp() },
+        { merge: true },
+      );
+      await batch.commit();
 
-            const materiales: Material[] = snapshot.docs.map( doc=> {
-               const data = doc.data() as MaterialFirestore;
-                return this.convertirFirestoreAMaterial(doc.id, data);
-            });
-            console.log('sn:',materiales);
-            console.log(`[ModerationServ] ${materiales.length} materiales pendientes..`);
+      const mensaje = razon
+        ? `Tu material ha sido aprobado. Comentario: ${razon}`
+        : 'Tu material ha sido aprobado';
+      await this.notificarAlumno(alumnoId, 'aprobado', materialId, mensaje);
+    } catch (error: any) {
+      console.error('[ModerationService] Error al aprobar material:', error);
+      throw new Error(`Error al aprobar el material: ${error?.message}`);
+    }
+  }
 
-            return materiales;
-        }catch(error: any){
-           console.error('[ModerationServ] Error al obtener los mats. PENDIENTES:', error);
-            throw new Error(`${ERROR_MSGS.ERROR_FIREBASE}: ${error.message || 'Error Desconocido'}`);
-        }
+  static async rechazarMaterial(materialId: string, alumnoId: string, razon?: string): Promise<void> {
+    try {
+      await this.validarMaterialPendiente(materialId);
+      const profesorId = await this.obtenerIdProfesorActual();
+
+      const batch = writeBatch(db);
+      batch.update(doc(db, COLLECTIONS.Materiales, materialId), {
+        estado: 'rechazado',
+        fechaModeracion: serverTimestamp(),
+        profesorModeradorId: profesorId,
+        razonRechazo: razon?.trim() || 'No especificada',
+      });
+      batch.set(
+        doc(db, COLLECTIONS.Estadisticas, 'global'),
+        { totalRechazados: increment(1), ultimaActualizacion: serverTimestamp() },
+        { merge: true },
+      );
+      await batch.commit();
+
+      const mensaje = razon
+        ? `Tu material ha sido rechazado. Razón: ${razon}`
+        : 'Tu material ha sido rechazado';
+      await this.notificarAlumno(alumnoId, 'rechazado', materialId, mensaje);
+    } catch (error: any) {
+      console.error('[ModerationService] Error al rechazar material:', error);
+      throw new Error(`Error al rechazar el material: ${error?.message}`);
+    }
+  }
+
+  // ================================
+  // COMENTARIOS
+  // ================================
+  static async agregarCommentarioProff(materialId: string, mensaje: string, destacado: boolean): Promise<Comentario> {
+    const texto = mensaje?.trim() ?? '';
+    if (!texto) throw new Error(ERROR_MSGS.COMENTARIO_VACIO);
+    if (texto.length > COMENTARIO_MAX_LENGTH) {
+      throw new Error(`El comentario no puede exceder ${COMENTARIO_MAX_LENGTH} caracteres`);
+    }
+
+    try {
+      const profesorId = await this.obtenerIdProfesorActual();
+      const profesorNombre = await this.obtenerNombreProfesor(profesorId);
+      const ahora = Timestamp.now();
+
+      const data: ComentarioFirestore = {
+        materialId, profesorId, profesorNombre,
+        mensaje: texto, destacado,
+        fechaCreacion: ahora, fechaActualizacion: ahora,
+      };
+      const ref = await addDoc(collection(db, COLLECTIONS.Comentarios), data);
+      return this.convertirFirestoreAComentario(ref.id, data);
+    } catch (error: any) {
+      console.error('[ModerationService] Error al agregar comentario:', error);
+      throw new Error(`Error al agregar comentario: ${error?.message}`);
+    }
+  }
+
+  static async obtenerComentariosDeMaterial(materialId: string): Promise<Comentario[]> {
+    try {
+      const consulta = query(
+        collection(db, COLLECTIONS.Comentarios),
+        where('materialId', '==', materialId),
+        orderBy('fechaCreacion', 'desc'),
+      );
+      const snapshot = await getDocs(consulta);
+      return snapshot.docs.map(d =>
+        this.convertirFirestoreAComentario(d.id, d.data() as ComentarioFirestore),
+      );
+    } catch (error: any) {
+      console.error('[ModerationService] Error al obtener comentarios:', error);
+      throw new Error(`Error al obtener comentarios: ${error?.message}`);
+    }
+  }
+
+  static async actualizarComentario(comentarioId: string, nuevoMensaje: string, destacado?: boolean): Promise<void> {
+    const texto = nuevoMensaje?.trim() ?? '';
+    if (!texto) throw new Error(ERROR_MSGS.COMENTARIO_VACIO);
+
+    try {
+      const ref = doc(db, COLLECTIONS.Comentarios, comentarioId);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) throw new Error(ERROR_MSGS.COMENTARIO_NO_ENCONTRADO);
+
+      const updateData: { mensaje: string; fechaActualizacion: FieldValue; destacado?: boolean } = {
+        mensaje: texto,
+        fechaActualizacion: serverTimestamp(),
+      };
+      if (destacado !== undefined) updateData.destacado = destacado;
+      await updateDoc(ref, updateData);
+    } catch (error: any) {
+      console.error('[ModerationService] Error al actualizar comentario:', error);
+      throw new Error(`Error al actualizar comentario: ${error?.message}`);
+    }
+  }
+
+  static async eliminarComentario(comentarioId: string): Promise<void> {
+    try {
+      const ref = doc(db, COLLECTIONS.Comentarios, comentarioId);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) throw new Error(ERROR_MSGS.COMENTARIO_NO_ENCONTRADO);
+      await deleteDoc(ref);
+    } catch (error: any) {
+      console.error('[ModerationService] Error al eliminar comentario:', error);
+      throw new Error(`Error al eliminar comentario: ${error?.message}`); // antes: error.mensaje (undefined)
+    }
+  }
+
+  // =========================
+  // ESTADÍSTICAS
+  // =========================
+  /** Conteos en servidor (no descarga documentos, 1 lectura por consulta). */
+  static async obtenerEstadisticas(): Promise<EstadisticasModeracion> {
+    try {
+      const ref = collection(db, COLLECTIONS.Materiales);
+      const contar = (estado: EstadoModeracion) =>
+        getCountFromServer(query(ref, where('estado', '==', estado))).then(s => s.data().count);
+
+      const [pendientes, aprobados, rechazados] = await Promise.all([
+        contar('pendiente'), contar('aprobado'), contar('rechazado'),
+      ]);
+      return { pendientes, aprobados, rechazados };
+    } catch (error: any) {
+      console.error('[ModerationService] Error al obtener estadísticas:', error);
+      throw new Error(`Error al obtener las estadísticas: ${error?.message}`);
+    }
+  }
+
+  // =========================
+  // DASHBOARD (Inicio Profesores)
+  // =========================
+  /**
+   * Una sola lectura de Students_Materials y agregación en cliente.
+   * Adecuado a la escala del portal; si la colección crece a miles de
+   * documentos, conviene mantener un documento de agregados con Cloud Functions.
+   */
+  static async getDashboardStats(): Promise<DashboardStats> {
+    try {
+      const snapshot = await getDocs(collection(db, COLLECTIONS.Materiales));
+
+      const porEstado: EstadisticasModeracion = { pendientes: 0, aprobados: 0, rechazados: 0 };
+      const materiaBreakdown: Record<string, number> = {};
+      const alumnos = new Map<string, TopStudent>();
+
+      snapshot.docs.forEach(d => {
+        const raw = d.data() as MaterialFirestore;
+        const m = this.convertirFirestoreAMaterial(d.id, raw);
+
+        if (m.estado === 'pendiente') porEstado.pendientes++;
+        else if (m.estado === 'aprobado') porEstado.aprobados++;
+        else if (m.estado === 'rechazado') porEstado.rechazados++;
+
+        materiaBreakdown[m.materia] = (materiaBreakdown[m.materia] ?? 0) + 1;
+
+        const alumnoId = m.alumnoId || 'sin-id';
+        const actual = alumnos.get(alumnoId) ?? {
+          alumnoId,
+          nombre: raw.nombreAlumno ?? raw.autorNombre ?? null,
+          total: 0,
+        };
+        actual.total++;
+        alumnos.set(alumnoId, actual);
+      });
+
+      const topStudents = [...alumnos.values()]
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 5);
+
+      return {
+        totalStudents: alumnos.size,
+        totalMaterials: snapshot.size,
+        porEstado,
+        materiaBreakdown,
+        topStudents,
+      };
+    } catch (error: any) {
+      console.error('[ModerationService] Error al obtener el resumen del portal:', error);
+      throw new Error(`Error al obtener el resumen del portal: ${error?.message}`);
+    }
+  }
+
+  // ===============================
+  // AUXILIARES PRIVADOS
+  // ===============================
+  private static async notificarAlumno(
+    alumnoId: string, estado: Exclude<EstadoModeracion, 'pendiente'>, materialId: string, mensaje: string,
+  ): Promise<void> {
+    if (!alumnoId) return;
+    try {
+      await addDoc(collection(db, COLLECTIONS.Notificaciones), {
+        userId: alumnoId,
+        tipo: 'moderacion',
+        estado,
+        materialId,
+        mensaje,
+        leida: false,
+        fechaCreacion: serverTimestamp(),
+      });
+    } catch (error: any) {
+      // La moderación ya se guardó: una notificación fallida no debe revertir el flujo.
+      console.warn(`[ModerationService] Error al enviar notificación: ${error?.message}`);
+    }
+  }
+
+  private static async obtenerIdProfesorActual(): Promise<string> {
+    const user = getAuth().currentUser;
+    if (!user) throw new Error(ERROR_MSGS.SIN_SESION);
+    return user.uid;
+  }
+
+  /**
+   * teacher_register guarda el perfil con id = uid y el campo `uid_teacher`
+   * (ProfileTeacherService.saveTeacherProfile). Antes se buscaba where('uid', ...),
+   * campo que no existe, y siempre se caía al genérico 'Profesor'.
+   */
+  private static async obtenerNombreProfesor(profesorId: string): Promise<string> {
+    try {
+      const user = getAuth().currentUser;
+      if (user?.displayName) return user.displayName;
+
+      let data: Record<string, any> | undefined;
+      const porId = await getDoc(doc(db, COLLECTIONS.Profesores, profesorId));
+      if (porId.exists()) {
+        data = porId.data();
+      } else {
+        const q = query(
+          collection(db, COLLECTIONS.Profesores),
+          where('uid_teacher', '==', profesorId),
+          limit(1),
+        );
+        const snapshot = await getDocs(q);
+        data = snapshot.docs[0]?.data();
       }
-        /*|-- Metodo 100% Funcional  ✅--|*/
-      static async aprobarMaterialEduc(materialId: string, alumnoId: string, razon?: string)
-       :Promise <void> {
-         console.log(`[ModerationServ] Aprovando material ${materialId}..`);
+      if (!data) return 'Profesor';
+      return `${data.nombre ?? data.name ?? ''} ${data.lname ?? ''}`.trim() || 'Profesor';
+    } catch (error: any) {
+      console.warn('[ModerationService] No se encontró el nombre del profesor:', error?.message);
+      return 'Profesor';
+    }
+  }
 
-         try{   //** f(n) incosistente
-            const profesorId = await this.obtenerIdProfesorActual();
-              // Crear bath para operacion atomica --> la f(n) el naming era incosistente
-            const batch = writeBatch(db);
-               // 1. Actualizar estado del Material -> valores y variables del estado en Espaniol
-            const materialRef = doc(db,COLLECTIONS.Materiales, materialId);
-            batch.update(materialRef, {
-               estado: 'aprobado',
-               fechaModeracion: serverTimestamp(),
-               profesorModeradorId: profesorId,
-               // razonRechazo: razon || 'No especificada'
-            });
-               // 2. Actualizar Estadisticas
-              const statsRef = doc(db, COLLECTIONS.Estadisticas, 'global');
-              batch.set(
-                statsRef,
-                {
-                  totalAprobados: increment(1),
-                  ultimaActualizacion: serverTimestamp(),
+  private static convertirFirestoreAMaterial(id: string, data: MaterialFirestore): Material {
+    const fecha = data.fechaCreacion ?? data.fechaSubida;
+    return {
+      id,
+      titulo: data.titulo ?? 'Sin título',
+      alumnoId: data.alumnoId ?? data.autorId ?? '',
+      // Antes se asignaba autorId (UID) como nombre.
+      nombreAlumno: data.nombreAlumno ?? data.autorNombre ?? 'Alumno sin nombre registrado',
+      // Antes se asignaba el MIME (application/pdf) como materia.
+      materia: data.materialTipo ?? data.materia ?? 'Sin categoría',
+      tipoArchivo: data.tipoArchivo ?? '',
+      estado: data.estado,
+      fechaSubida: fecha instanceof Timestamp ? fecha.toDate() : null,
+      archivoURL: data.archivoURL ?? data.urlArchivo ?? '',
+      razonRechazo: data.razonRechazo ?? '',
+      profesorModeradorId: data.profesorModeradorId ?? '',
+      descripcion: data.descripcion ?? '',
+    } as Material;
+  }
 
-                },
-                 {merge: true}
-              );
-              //  Ejecutar Batch
-              await batch.commit();  //corregi asincronia y namming de la f(n)
-                // 3. Notificar al Alumno con la razon
-              const mensaje = razon
-                 ? `Tú material ha sido Aprobado. Razon ${razon}`
-                 : `Tú material ha sido rechazado`;
+  private static convertirFirestoreAComentario(id: string, data: ComentarioFirestore): Comentario {
+    const aFecha = (t: unknown) => (t instanceof Timestamp ? t.toDate() : new Date());
+    return {
+      id,
+      materialId: data.materialId,
+      autorId: data.profesorId,
+      autorNombre: data.profesorNombre,
+      mensaje: data.mensaje,
+      destacado: data.destacado,
+      fechaCreacion: aFecha(data.fechaCreacion),
+      fechaActualizacion: aFecha(data.fechaActualizacion),
+    } as Comentario;
+  }
 
-              await this.notificarAlumno(alumnoId, 'aprobado', materialId, mensaje);
-               console.log(`[ModerationServ]  El material ${materialId}  ha sido APROBADO exitosamente. ✅`);
+  /** Evita moderar dos veces el mismo material (p. ej. dos profesores a la vez). */
+  private static async validarMaterialPendiente(materialId: string): Promise<void> {
+    const snap = await getDoc(doc(db, COLLECTIONS.Materiales, materialId));
+    if (!snap.exists()) throw new Error(ERROR_MSGS.MATERIAL_NO_ENCONTRADO);
+    if ((snap.data() as MaterialFirestore).estado !== 'pendiente') {
+      throw new Error(ERROR_MSGS.MATERIAL_NO_PENDIENTE);
+    }
+  }
+}
 
-         }catch(error: any){
-           console.error('[ModerationService] Error al Aprobar material:', error);
-           throw new Error(`Error al Aprobar el Material: ${error.message}`);
-         }
-      }
-
-    // ================================
-    //     MODÚLO DE COMENTARIOS
-    // ================================
-      /**  |-- METODO 100% FUNCIONAL ✅ --|
-      * Agrega un comentario de profesor a un material
-      * @param materialId ID del material
-      * @param mensaje Contenido del comentario
-      * @param destacado Si el comentario es destacado
-      * @returns Promise<Comentario> El comentario creado
-      * @throws Error si falla la creación
-      */ 
-   static async agregarCommentarioProff(materialId: string, mensaje: string, destacado: boolean)
-      :Promise<Comentario>{
-          console.log(`[ModerationService] Agregando comentario al material ${materialId}...`);
-      try{
-
-            if (!mensaje || mensaje.trim().length === 0) {
-               throw new Error('El comentario no puede exceder 1000 caracteres');
-            }
-
-            if (mensaje.length > 200) {
-               throw new Error('El comentario no puede exceder 1000 caracteres');
-            }
-
-            const profesorId = await this.obtenerIdProfesorActual();
-            const profesorNombre = await this.obtenerNombreProfesor(profesorId);
-
-            const comentarioData: Omit<ComentarioFirestore, 'id'> = {
-               materialId,
-               profesorId,
-               profesorNombre,  //alinear las constantes
-               mensaje,
-               destacado,
-               fechaCreacion: Timestamp.now(),
-               fechaActualizacion: Timestamp.now()
-            };
-
-            const cometariosRefer = collection(db, COLLECTIONS.Comentarios);
-            const docRefer =  await addDoc(cometariosRefer,comentarioData);
-
-            const comentario: Comentario = {
-               id: docRefer.id,
-               materialId,
-               autorId: profesorId,
-               autorNombre: profesorNombre, //quitar por en dado q
-               mensaje: mensaje.trim(),
-               destacado,
-               fechaCreacion:   new Date(),
-               fechaActualizacion:  new Date()
-            };
-
-             console.log(`[ModerationService] Comentario ${docRefer.id} agregado exitosamente`);
-             return comentario;
-      }catch(error: any){
-          console.error('[ModerationService] Error al agregar comentario:', error);
-          throw new Error(`Error al agregar comentario: ${error.message}`);   
-      }
-   }
-   // |--METODO 100% FUNCIONAL ✅ --|
-   static async rechazarMaterial(materialId: string, alumnoId: string, razon?: string): Promise<void> {
-        console.log(`[ModerationService] Rechazando material ${materialId}...`);
-            // faltaba referenciar formalmente
-        try {
-            const profesorId = await this.obtenerIdProfesorActual();
-            const batch = writeBatch(db);  //correcion namming
-
-            // 1. Actualizar el estado del material
-            const materialRef = doc(db, COLLECTIONS.Materiales, materialId);
-            batch.update(materialRef, {  //unificar namming de valores al Espaniol
-                estado: 'rechazado',
-                fechaModeracion: serverTimestamp(),
-                profesorModeradorId: profesorId,
-                razonRechazo: razon || 'No especificada'
-            });
-
-            const statsRef = doc(db, COLLECTIONS.Estadisticas, 'global');
-            batch.set(statsRef, {
-                totalRechazados: increment(1),
-                ultimaActualizacion: serverTimestamp()
-            }, {merge: true });
-                // typing identifo a la f(n)s tal cual como en la documentacion
-              await batch.commit();
-
-              const mensaje = razon
-                ? `Tu materiales ha sido Rechazado. Razón ${razon}`
-                : 'Tu material ha sido rechazado';
-                 await this.notificarAlumno(alumnoId, 'rejected', materialId, mensaje);
-        } catch(error: any){
-            console.error(`[ModerationService] Error al rechazar material`,error);
-             throw new Error(`Error al rechazar material: ${error.message}`);
-        }
-   }
-
-   /**
-    * Obtiene todos los comentarios de un Material
-    * */
-   static async obtenerComentariosDeMaterial(materialId: string)
-    :Promise<Comentario[]> {
-         console.log(
-        `[ModerationService] Obteniendo Comentarios del material: ${materialId} `);
-
-         try{
-            const comentariosRef = collection(db, COLLECTIONS.Comentarios);
-         const consulta = query(comentariosRef, where('materialId', '==', materialId),
-                                 orderBy('fechaCreacion', 'desc') );
-
-               const snapshot = await getDocs(consulta);
-
-            if (snapshot.empty) {
-                 console.log(`[ModerationService] No hay comentarios para: ${materialId}`);
-                 return[];
-            }
-                // Correcio Ap: Ln 260 alienar f(n) auxiliar conforme al prop.
-            const commentarios: Comentario[] = snapshot.docs.map(doc=>{
-               const data = doc.data() as ComentarioFirestore;
-                   return this.convertirFirestoreAComentario(doc.id, data);
-            });
-
-            return commentarios;
-         }catch(error: any){
-             console.error('[ModerationService] Error al obtener comentarios:', error);
-                throw new Error(`Error al obtener comentarios: ${error.message}`);
-         }
-   }
-
-      /**
-       * Actualiza un comentario Existente
-       *  |-- Metodo 100% Funcional ✅ --|*/
-      static async actualizarComentario(comentarioId: string, nuevoMensaje: string, destacado?: boolean)
-       :Promise <void> {
-
-          console.log(`[ModerationService] Actualizando Comentario ${comentarioId} `);
-
-         try{
-
-            if (!nuevoMensaje || nuevoMensaje.trim().length === 0) {
-                throw new Error('El comentario no debe estar vacío');
-            }
-                // seguir teniendo cuidando con la alineacion de vars/ctes
-            const comentariosRef = doc(db, COLLECTIONS.Comentarios, comentarioId);
-
-            const comentarioDoc = await getDoc(comentariosRef);
-
-            if (!comentarioDoc.exists()) {
-               throw new Error(ERROR_MSGS.COMENTARIO_NO_ENCONTRADO);
-            }
-            
-                    // Gracia gran Editor por ayudarme
-            const updateData: any = {
-                mensaje: nuevoMensaje.trim(),
-                fechaActualizacion: serverTimestamp()
-            };
-
-            if (destacado!== undefined) {
-               updateData.destacado = destacado;
-            }
-
-             await updateDoc(comentariosRef, updateData);
-
-              console.log(`[ModerationService] Comentario ${comentarioId} ACTUALIZADO Exitosamente..`);
-         }catch(error: any){
-             console.error('[ModerationService] Error al actualizar comentario:', error);
-           throw new Error(`Error al actualizar comentario: ${error.message}`);
-         }
-      }
-
-      /**  
-       * Elimina un comentario
-       * @param comentarioId ID del comentario a eliminar
-       * @returns Promise<void>
-       * @throws Error si falla la eliminacion
-       *  |-- Comentario 100% Funcional✅ |   */
-      static async eliminarComentario(comentarioId: string): Promise<void> {
-          console.log(`[ModerationService]: Eliminando comentario ${comentarioId}... `);
-            // cuidar la alineacion de constantes 321, 330
-         try{
-               const comentariosRef = doc(db, COLLECTIONS.Comentarios, comentarioId);
-
-               // Verificar que el comentario existe
-               const comentarioDoc = await getDoc(comentariosRef);
-            
-            if (!comentarioDoc.exists()) {
-              throw new Error(ERROR_MSGS.COMENTARIO_NO_ENCONTRADO); 
-            }
-                  // Eliminar
-                await deleteDoc(comentariosRef);
-            
-               console.log(`[ModerationService] Comentario ${comentarioId} ELIMINADO Exitosamente..`);
-
-         }catch(error: any){
-            console.error(`[ModerationService] Error al Eliminar Comentario:`, error);
-            throw new Error(`Error al Eliminar Comentario: ${error.mensaje}`);
-         }
-      }
-
-      // =========================
-      //     ESTADISTÍCAS
-      // =========================
-      
-      /**
-       * @returns Obtiene las Estadistícas<EstadisticasModeracion
-       * @throws Error si falla la consulta
-       * */
-      static async obtenerEstadisticas(): Promise<EstadisticasModeracion> {
-         console.log('[ModerationService] Obteniendo Estadísticas...');
-
-         try{
-              // Obtener conteos directamente de Firestore
-             const materialesRef = collection(db, COLLECTIONS.Materiales); 
-
-              // Query para pendientes
-             const qPendientes = query(
-                  materialesRef,
-                   where('estado', '==', 'pendiente')
-               );
-
-             const snapshotPendientes =  await getDocs(qPendientes);
-
-               // Query para aprobados
-             const qAprobados = query(materialesRef, where('estado', '==', 'aprobado'));
-             const snapshotAprobados = await getDocs(qAprobados);
-
-             // Query para rechazados
-               const qRechazados =  query(
-                   materialesRef,
-                   where('estado', '==', 'rechazado')
-               );
-
-               const snapshotRechazados =  await getDocs(qRechazados);
-
-               const stats: EstadisticasModeracion = {
-                   pendingsTotal: snapshotPendientes.size,
-                  aprovatesTotal: snapshotAprobados.size,
-                   rejectedTotal: snapshotRechazados.size
-               };
-
-               console.log(`[ModerationService] Estadísticas obtenidas:`, stats);
-             return stats;
-         }catch(error: any){
-             console.error(`[ModerationService] Error al obtener las Estadísticas:`,error);
-              throw new Error(`Error al obtener las Estadísticas: ${error.message}`);
-         }
-      }
-      
-      /**async countedByStatus(status: 'pendiente' |'aprobado'| 'rechazado'): Promise <number> {
-            const q = query(  
-               collection(db,COLLECTIONS.Materiales),
-                  where('status', '==', status),
-                  where('deleted', '==', false),
-            );
-               const snapshot = getCountFromServer(q);
-            return snapshot.data().count;
-      }   **/
-
-      // ===============================
-      //    METODOS AUXILIARES PRIVADOS
-      // ===============================
-
-      /**
-       * Notifica al alumno sobre el estado de su material
-       * @param alumnoId del alumno
-       * @param estado Estado del material(aprovado/rechazado) 
-       * @param materialId ID del material
-       * @param mensaje Mensaje personalizado
-       * @returns Promise<void>
-       * @private
-       *  */
-      private static async notificarAlumno(alumnoId: string, estado: 'approved' | 'rejected', materialId: string, mensaje: string)
-       :Promise<void> {
-
-         try{
-             const notificationData = {
-                userId: alumnoId,
-                tipo: 'moderacion',
-                estado,
-                materialId,
-                mensaje,
-                leida: false,
-                fechaCreacion: serverTimestamp()
-             };
-
-             const notificacionesRef = collection(db, COLLECTIONS.Notificaciones);
-              const notify_add = await addDoc(notificacionesRef, notificationData);
-
-              console.log(`[ModerationService] Notificación envíada al Estudiante ${alumnoId}`);
-              return notify_add; // debe de llegar la notificacion en forma de register
-         }catch(error: any){
-             console.warn(`[ModerationService] Error al envíar Notificación: ${error.message}`);
-         }
-      }
-            /*Completar logica de metodos de obtencion de atributos*/
-      /**
-       * Obtiene el ID del profesor actualmente logueado
-       * @returns Promise<string> ID del profesor
-       * @private
-       *  *F(n) terminada el 27 de Abril del 2026 */
-      private static async obtenerIdProfesorActual(): Promise<string> {
-       try{ // recibir la instancia de autor de authStore
-               const uid_author = getAuth();
-               const user =  uid_author.currentUser;
-
-               if (!user) {
-                    throw new Error('No hay sesión Activa. El profesor no esta autenticado');
-               }
-                   // devolver el uid de la coleccion
-               return user.uid;
-        }catch(error: any){
-            console.error(`[ModerationService] Error al hallar el ${error.message}  Uid: ${uid_profesor} del Alumno`);
-        }
-      }
-
-      /*F(n) termina con apoyo del modelo. 27 de Abril del 2026*/
-      private static async obtenerNombreProfesor(profesorId: string): Promise<string> {
-           try{
-              // TODO: Implementar integración con AuthStore
-                const author_teacher = getAuth();
-                const user = author_teacher.currentUser;
-
-                if (user?.displayName) {
-                    return user.displayName;
-                }
-
-                const professorRef = collection(db, COLLECTIONS.Profesores); 
-                const query_teacher =  query(professorRef, where('uid','==', profesorId))
-
-                const snapshot_teacher = getDoc(query_teacher);
-
-                if (!snapshot_teacher.empty) {
-                    throw new Error(`Profesor ${profesorId} no ha sido encontrado en la coleccion  'teacher_register'`);
-                }
-                   const nombre = data.nombre || ''
-                   const apellido = data.lname || ''
-                  return `${nombre}${apellido}`.trim() || 'Profesor';
-                 /*const data = professorSnap.data();
-                 return data.nombre || data.displayName || 'Profesor';*/
-            }catch(error: any){
-                console.warn('[ModerationService] Error: No fue encontrado el nombre del profesor', error.message);
-                 return 'Profesor';
-            }
-      }
-
-      /**
-       * Convierte el documento de Firestore a Material
-       * @param id ID del documento
-       * @param de Datos del documento
-       * @returns Material Objeto Material tipado
-       * @private
-       * */
-      private static convertirFirestoreAMaterial(id: string, data: MaterialFirestore): Material {
-          return {
-             id,
-             titulo:  data.titulo,
-             alumnoId: data.autorId, //alumnoId
-             nombreAlumno: data.autorId,
-             materia: data.tipoArchivo ?? 'Sin categoria', //materia
-             estado: data.estado,
-             fechaSubida: 
-               data.fechaCreacion instanceof Timestamp
-                  ? data.fechaCreacion.toDate() //fechaSubida
-                  : new Date(),
-             archivoURL: data.archivoURL, //tipoArchivo
-             // urlArchivo: data.urlArchivo,
-             razonRechazo: data.razonRechazo ?? '',
-             profesorModeradorId: data.profesorId ?? '',
-             descripcion: data.descripcion,
-          } as Material;
-      }
-
-      /**
-       * Convierte el documento de Firestore a Comentario
-       * @param id ID del documento
-       * @param data Datos del documento
-       * @returns Comentario Objeto Comentario tipado
-       * @private
-       * */
-      private static convertirFirestoreAComentario(id: string, data: ComentarioFirestore): Comentario {
-
-         return {
-            id,
-            materialId: data.materialId,
-            autorId: data.profesorId,
-            autorNombre: data.profesorNombre,
-            mensaje: data.mensaje,
-            destacado: data.destacado,
-            fechaCreacion:
-              data.fechaCreacion instanceof Timestamp
-                ? data.fechaCreacion.toDate()
-                : new Date(),
-               fechaActualizacion:
-                 data.fechaActualizacion instanceof Timestamp
-                  ? data.fechaActualizacion.toDate()
-                  : new Date(),
-         };
-      }
-
-      /**
-       * Valida que el material existe y esta en estado pendiente
-       * @param materialId ID del material
-       * @returns Promise<boolean> true si es valido
-       * @throws Error si el material no existe o no esta pendiente
-       * @private
-       * **/   
-      private static async validarMaterialPendiente(materialId: string):Promise<boolean> {
-         try{
-                const materialsRef = doc(db, COLLECTIONS.Materiales, materialId);
-                const materialesDoc = await getDoc(materialsRef);
-
-                 if (!materialesDoc.exists()) {
-                   throw new Error(ERROR_MSGS.MATERIAL_NO_ENCONTRADO);
-                 }
-
-                 const data = materialesDoc.data() as MaterialFirestore;
-
-                 if (data.estado !== 'pendiente') {
-                   throw new Error('El material no está en estado de Pendiente');
-                 }
-
-                 return true;
-         }catch(error: any){
-            console.error('[ModerationService] Error al validar material:', error);
-            throw error;
-         }
-      }
-   }   
-   // ============================
-   // EXPORTACIÓN POR DEFECTO
-   // ============================
-  export default ModerationService;
+export default ModerationService;

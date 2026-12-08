@@ -1,425 +1,327 @@
-import {defineStore} from 'pinia';
-import {ModerationService} from '@/services/ModerationServices';
-import type {Material, Comentario, Moderation} from '@/interfaces/Profile.types.ts';
-	// not fatal error 's singular, not plural, subject to correction
-	// ===============================
-	//     TIPOS LOCALES
-	// ===============================
- type ModerationStatus = 'aprobado' |'rechazado' |'pendiente'; //*
+import { defineStore } from 'pinia';
+import { ModerationService, COMENTARIO_MAX_LENGTH } from '@/services/ModerationServices';
+import type { TopStudent } from '@/services/ModerationServices';
+import type { Material, Comentario } from '@/interfaces/Profile.types';
 
-  	interface ModerationState {
-  		// Est. de Materiales pendientes
-  	  pendigsMaterials: Material[];
-  	  currentMaterial: Material | null;
-  	  // modulo de comentarios de profesores
-  	  comments: Comentario[];
-      commentsForMaterial: Record<string, Comentario[]>;
-      // commentsForMaterial: Map<string, Comentario[]>;
-      // Control de estado general
-      loading: boolean;
-      error: string;
-      moderationErrorMessage : string; // *nueva(que se va x no tener prop) *
-      	// Estadisticas de moderacion
-	     stats:{
-	     	pendigsTotal: number;
-	     	approvedsTotal: number;
-	     	rejectedsTotal: number;
-	     };
-  	}
+/** Re-export: la vista no debe importar el servicio (regla SSV). */
+export { COMENTARIO_MAX_LENGTH };
+export type { TopStudent };
 
-  	// ================================
-  	// 	STORE: useModerationStore
-  	// ================================
+/** Fila lista para pintar en la gráfica de barras del Inicio. */
+export interface MateriaResumen {
+  materia: string;
+  total: number;
+  porcentaje: number; // 0–100 respecto a la materia con más materiales
+}
 
-	export const useModerationStore = defineStore('moderation_materials',{
-		state: (): ModerationState => ({
-			 // Materiales
-			pendigsMaterials: [],
-			 currentMaterial: null, //*
-			// Comentarios
-			comments: [],
-			commentsForMaterial: {},
+// ===============================
+//   TIPOS LOCALES
+// ===============================
+type ModerationStatus = 'aprobado' | 'rechazado' | 'pendiente';
 
-			loading: false,
-			error: '',
+interface ModerationStats {
+  pendigsTotal: number;
+  approvedsTotal: number;
+  rejectedsTotal: number;
+}
 
-			stats:{
-				  pendigsTotal: 0,
-				approvedsTotal: 0,
-				rejectedsTotal: 0,
-			},
+interface ModerationState {
+  // ── DATA ───────────────────────────────
+  pendigsMaterials: Material[];
+  currentMaterial: Material | null;
+  comments: Comentario[];
+  commentsForMaterial: Record<string, Comentario[]>;
+  stats: ModerationStats;
+  dashboardTotalStudents: number;
+  dashboardTotalMaterials: number;
+  dashboardMateriaBreakdown: Record<string, number>;   // antes dashboardCarrerBreakdown
+  dashboardTopStudents: TopStudent[];                  // antes dashboardMaterialsPerStudent
+  // ── UI ─────────────────────────────────
+  loading: boolean;   // carga de listas (spinner de página)
+  saving: boolean;    // mutaciones (aprobar, rechazar, comentar)
+  dashboardLoading: boolean; // Inicio Profesores (no comparte spinner con Moderación)
+  // ── FEEDBACK ───────────────────────────
+  error: string;              // error de carga de la lista
+  actionError: string;        // error de una acción puntual
+  moderationErrorMessage: string; // dashboard
+}
 
-			dashboardCarrerBreakdown: {} as Record<string,number>,
-			  dashboardMaterialsPerStudent: {} as Record<string,number>,
-			  dashboardTotalStudents: 0,
-			
-		}),
-  		// ==============================
-  		// 		GETTERS 
-  		// ==============================
+const statsVacias = (): ModerationStats => ({ pendigsTotal: 0, approvedsTotal: 0, rejectedsTotal: 0 });
 
-  		getters: {
-  			/**
-  			 * Obtiene todos los comentarios destacados
-  			 * */
-  			comentariosDestacados: (state): Comentario[] => {
-  				return state.comments.filter(c=>c.destacado); //*
-  			},
+// ================================
+//  STORE: useModerationStore
+// ================================
+export const useModerationStore = defineStore('moderation_materials', {
+  state: (): ModerationState => ({
+    pendigsMaterials: [],
+    currentMaterial: null,
+    comments: [],
+    commentsForMaterial: {},
+    stats: statsVacias(),
+    dashboardTotalStudents: 0,
+    dashboardTotalMaterials: 0,
+    dashboardMateriaBreakdown: {},
+    dashboardTopStudents: [],
 
-  			/**
-  			 * Obtiene comentarios de un material escpecífico
-  			 * */
-  			comentarioDeMaterial: (state)=> {
-  				return (materialId: string): Comentario[] => {
-  					return state.commentsForMaterial[materialId] || [];
-  				};
-  			},
-  			/**
-  			 * Verifica si hay materiales Pendientes
-  			 * */  //*
-  			hasPending: (state): boolean => {
-  				return state.pendigsMaterials.length > 0;
-  			},
+    loading: false,
+    saving: false,
+    dashboardLoading: false,
 
-  			/**
-  			 * Cuenta de Materiales por estado
-  			 * */
-  			countStatistics:(state) => {
-  				return {  // *cbio 3 * al esp
-  					  pendientes:  state.stats.pendigsTotal,
-  					 aprovados:  state.stats.approvedsTotal,
-  					rechazados: state.stats.rejectedsTotal,
-  					total: state.stats.pendigsTotal +  //4
-  						  state.stats.rejectedsTotal  //0
-  				};
-  			},	
-  					// state.stats.approvedsTotal+  //0
-  			/**
-  			 *  Material actual en revision
-  			 * */
-  			materialInRevition: (state): Material | null => {
-  				return state.currentMaterial;
-  			},
-  		},
+    error: '',
+    actionError: '',
+    moderationErrorMessage: '',
+  }),
 
-  		actions: {
-  			// ====================================
-  			// 	GESTIÓN DE MATERIALES PENDIENTES
-  			// ====================================
-  			
-  			/**
-  			 * Carga todos los materiales pendientes en
-  			 * moderarcion*/
-  			async loadPendingsMaterials(): Promise<void> {
-  					this.loading = true;
-  					this.error = '';
+  // ==============================
+  //  GETTERS
+  // ==============================
+  getters: {
+    comentariosDestacados: (state): Comentario[] => state.comments.filter(c => c.destacado),
 
-  					try {
-  						const pendings = await ModerationService.getPendientes(); //*
+    comentarioDeMaterial: (state) => (materialId: string): Comentario[] =>
+      state.commentsForMaterial[materialId] ?? [],
 
-  						 if (Array.isArray(pendings)) {
-  						 	 this.pendigsMaterials = pendings;
-  						 	 this.stats.pendigsTotal = pendings.length; //* ht
+    hasPending: (state): boolean => state.pendigsMaterials.length > 0,
 
-  						 	 	 await this.loadListMaterialsOfComments(pendings);
+    /** Antes: clave 'aprovados' (la vista leía 'aprobados' → vacío) y total sin aprobados. */
+    countStatistics: (state) => ({
+      pendientes: state.stats.pendigsTotal,
+      aprobados: state.stats.approvedsTotal,
+      rechazados: state.stats.rejectedsTotal,
+      total: state.stats.pendigsTotal + state.stats.approvedsTotal + state.stats.rejectedsTotal,
+    }),
 
-  						 	 	console.log(`[ModerationStore]: ${pendings.length} materiales pendientes cargados`);
-  						 } else {
-  						 	 throw new Error('La respuesta de su arreglo no es valido');
-  						 }
-  					} catch(err: any) {
-  						this.error = err.message || 'Error al obtener materiales pendientes';
-  						console.error('[ModerationStore] Error:', this.error);
-  						 throw err;
-  					} finally {
-  						 this.loading = false;
-  					}
-  			},
-  				//*cmbio 133
-  			async materialSelected(materialId: string): Promise <void> {
-  				const material = this.pendigsMaterials.find(m=>m.id== materialId);
+    materialInRevition: (state): Material | null => state.currentMaterial,
 
-  				 if (material) {
-  				 	this.currentMaterial = material;
-  				 	console.log(`[ModerationStore]: Material ${materialId} seleccionado para revisión`);
-  				 } else {
-  				 	 console.warn(`[ModerationStore]: Material ${materialId} NO encontrado`);
-  				 }
-  			},
+    /** Materias ordenadas de mayor a menor, con porcentaje para la barra. */
+    materiasOrdenadas: (state): MateriaResumen[] => {
+      const filas = Object.entries(state.dashboardMateriaBreakdown)
+        .map(([materia, total]) => ({ materia, total }))
+        .sort((a, b) => b.total - a.total);
+      const max = filas[0]?.total || 1;
+      return filas.map(f => ({ ...f, porcentaje: Math.round((f.total / max) * 100) }));
+    },
 
-  			/**
-  			 * Aprobar el material Educativo
-  			 * */
-  			async approvateMaterial(materialId: string, alumnoId: string):
-  			 Promise<void> {
-  				this.loading = true;
-  				  this.error = '';
+    hasDashboardData: (state): boolean => state.dashboardTotalMaterials > 0,
+  },
 
-  				try{		//* modificar al naming alieando al Servicio
-  					await ModerationService.aprobarMaterialEduc(materialId,alumnoId);
+  actions: {
+    // ====================================
+    //  ORQUESTACIÓN DE LA VISTA
+    // ====================================
+    /** Punto de entrada único de la vista: lista + conteos en paralelo. */
+    async refreshModeration(): Promise<void> {
+      await Promise.all([this.loadPendingsMaterials(), this.updateStatistics()]);
+    },
 
-  					await this.removeOfPendings(materialId);
-  					this.stats.approvedsTotal++;
+    // ====================================
+    //  MATERIALES PENDIENTES
+    // ====================================
+    async loadPendingsMaterials(): Promise<void> {
+      this.loading = true;
+      this.error = '';
+      try {
+        const pendings = await ModerationService.getPendientes();
+        this.pendigsMaterials = pendings;
+        this.stats.pendigsTotal = pendings.length;
+        await this.loadListMaterialsOfComments(pendings);
+      } catch (err: any) {
+        this.error = err?.message || 'Error al obtener materiales pendientes';
+        throw err;
+      } finally {
+        this.loading = false;
+      }
+    },
 
-  					console.log(`[ModerationStore]: Material materialId ${materialId} aprobado correctamente`);
-  				}catch(err: any){
-  					this.error = err.message || 'Error al aprobar material';
-        			console.error('[ModerationStore] Error al aprobar:', this.error);
-        			 throw err;
-  				} finally {
-  					 this.loading = false;
-  				}
-  			},
+    materialSelected(materialId: string): void {
+      const material = this.pendigsMaterials.find(m => m.id === materialId);
+      this.currentMaterial = material ?? null;
+      this.actionError = '';
+      if (!material) console.warn(`[ModerationStore] Material ${materialId} no encontrado`);
+    },
 
-  			/** Rechazar el material Educativo 
-  			 * */
-  			async rejectedMaterial(materialId: string, alumnoId: string,
-  				    reason?: string): Promise<void> {  //cmbio falta carg de edo
-  				this.loading = true;
-  				this.error = '';
+    async approvateMaterial(materialId: string, alumnoId: string, razon?: string): Promise<void> {
+      this.saving = true;
+      this.actionError = '';
+      try {
+        await ModerationService.aprobarMaterialEduc(materialId, alumnoId, razon);
+        this.removeOfPendings(materialId);
+        this.stats.approvedsTotal++;
+      } catch (err: any) {
+        this.actionError = err?.message || 'Error al aprobar material';
+        throw err;
+      } finally {
+        this.saving = false;
+      }
+    },
 
-  				try{
-  					await ModerationService.rechazarMaterial(materialId,alumnoId, reason);
+    async rejectedMaterial(materialId: string, alumnoId: string, reason?: string): Promise<void> {
+      this.saving = true;
+      this.actionError = '';
+      try {
+        await ModerationService.rechazarMaterial(materialId, alumnoId, reason);
+        this.removeOfPendings(materialId);
+        this.stats.rejectedsTotal++;
+      } catch (err: any) {
+        this.actionError = err?.message || 'Error al rechazar material';
+        throw err;
+      } finally {
+        this.saving = false;
+      }
+    },
 
-  						this.removeOfPendings(materialId);
-  						this.stats.rejectedsTotal++;
+    async changeStateModeration(
+      materialId: string, alumnoId: string, newState: ModerationStatus, reason?: string,
+    ): Promise<void> {
+      if (newState === 'aprobado') return this.approvateMaterial(materialId, alumnoId); // antes 'aprovado'
+      if (newState === 'rechazado') return this.rejectedMaterial(materialId, alumnoId, reason);
+      console.warn(`[ModerationStore] Estado "${newState}" no válido para moderación`);
+    },
 
-  					console.log(`[ModerationStore]: Material ${materialId} rechazado`);
-  				}catch(err: any){
-  					this.error = err.message || 'Error al rechazar material';
-        			console.error('[ModerationStore] Error al rechazar:', this.error);
-        			throw err;
-  				}finally {
-  					 this.loading = false;
-  				}		
-  			},
+    // =========================================
+    //  COMENTARIOS
+    // =========================================
+    async addComment(materialId: string, mensaje: string, destacado = false): Promise<Comentario> {
+      this.saving = true;
+      this.actionError = '';
+      try {
+        const nuevo = await ModerationService.agregarCommentarioProff(materialId, mensaje, destacado);
+        this.comments = [nuevo, ...this.comments];
+        this.commentsForMaterial[materialId] = [nuevo, ...(this.commentsForMaterial[materialId] ?? [])];
+        return nuevo;
+      } catch (err: any) {
+        this.actionError = err?.message || 'Error al agregar el comentario';
+        throw err;
+      } finally {
+        this.saving = false;
+      }
+    },
 
-		  	/**
-			 * F(n) auxiliar: Ajustar  el valor del estado del material. Apoyo para  ajuste de: 'handleAgregarComentario'
-			 * */
-			/****async  updateMaterialStatus(materialId: string, estado: string): Promise <void> {
-				try{
-					ModerationService.actualizarComentario(materialId, estado, destacado);
-				}catch(err: any){
-					 this.error = err.message || 'Error al actualizar el Estado';
-					 throw err;
-				}
-			},****/
-  			/**
-  			 * Cambiar el estado de moderacion un material
-  			 * */
-  			async changeStateModeration(materialId: string, alumnoId: string, newState: ModerationStatus,
-  					 reason?: string): Promise <void> {
+    /** Antes: commentsForMaterial.set(...) sobre un objeto plano → TypeError silencioso. */
+    async loadListMaterialsOfComments(materials: Material[]): Promise<void> {
+      if (!Array.isArray(materials)) return;
 
-  				if (newState === 'aprovado') { 
-  					 await this.approvateMaterial(materialId,alumnoId);
-  				} else if(newState === 'rechazado'){
-  					 await this.rejectedMaterial(materialId,alumnoId,reason); //*
-  				} else {
-  					console.warn(`[ModerationStore]: Estado "${newState}" no valido para moderación`);
-  				}
-  			},
+      const resultados = await Promise.allSettled(
+        materials.map(m => ModerationService.obtenerComentariosDeMaterial(m.id)),
+      );
 
-  			//  =========================================
-  			//  			MODULO DE COMENTARIOS
-  			//  =========================================
+      const porMaterial: Record<string, Comentario[]> = {};
+      resultados.forEach((r, i) => {
+        if (r.status === 'fulfilled') porMaterial[materials[i].id] = r.value;
+        else console.warn(`[ModerationStore] Comentarios de ${materials[i].id}:`, r.reason);
+      });
 
-  			async addComment(materialId:string, mensaje:string, destacado: boolean = false):Promise <Comentario> {
-  				this.loading = true;
-				this.error = '';
+      this.commentsForMaterial = porMaterial;          // reemplaza: sin duplicados al recargar
+      this.comments = Object.values(porMaterial).flat();
+    },
 
-  				try {	//* aniadir comentario correcion al Espaniol
-  				 	 const newComment = await ModerationService.agregarCommentarioProff(materialId,mensaje, destacado);
+    async updateComment(commentId: string, materialId: string, newMessage: string, highlighted?: boolean): Promise<void> {
+      this.saving = true;
+      this.actionError = '';
+      try {
+        await ModerationService.actualizarComentario(commentId, newMessage, highlighted);
+        const aplicar = (c: Comentario): Comentario =>
+          c.id !== commentId ? c : {
+            ...c,
+            mensaje: newMessage.trim(),
+            destacado: highlighted ?? c.destacado,
+            fechaActualizacion: new Date(),
+          };
+        this.comments = this.comments.map(aplicar);
+        this.commentsForMaterial[materialId] = (this.commentsForMaterial[materialId] ?? []).map(aplicar);
+      } catch (err: any) {
+        this.actionError = err?.message || 'Error al actualizar el comentario'; // antes: 'message' no definido
+        throw err;
+      } finally {
+        this.saving = false;
+      }
+    },
 
-  				 	 this.comments.push(newComment);
+    async deleteComment(commentId: string, materialId: string): Promise<void> {
+      this.saving = true;
+      this.actionError = '';
+      try {
+        await ModerationService.eliminarComentario(commentId);
+        this.comments = this.comments.filter(c => c.id !== commentId);
+        this.commentsForMaterial[materialId] = (this.commentsForMaterial[materialId] ?? [])
+          .filter(c => c.id !== commentId);
+      } catch (err: any) {
+        this.actionError = err?.message || 'Error al eliminar el comentario';
+        throw err;
+      } finally {
+        this.saving = false;
+      }
+    },
 
-  				 	 const materialComments = this.commentsForMaterial[materialId] ?? [];  //*
-  				 	 materialComments.push(newComment);
-  				 	  this.commentsForMaterial[materialId] = materialComments;  //*
+    // =========================================
+    //  ESTADÍSTICAS
+    // =========================================
+    /** Antes: this.stats = stats con claves distintas (pendingsTotal/aprovatesTotal…) → undefined. */
+    async updateStatistics(): Promise<void> {
+      try {
+        const { pendientes, aprobados, rechazados } = await ModerationService.obtenerEstadisticas();
+        this.stats = { pendigsTotal: pendientes, approvedsTotal: aprobados, rejectedsTotal: rechazados };
+      } catch (err) {
+        // No bloquea la lista: las tarjetas conservan el último valor conocido.
+        console.error('[ModerationStore] Error al actualizar estadísticas', err);
+      }
+    },
 
-  				 	   return newComment;
-  				}catch(err: any){
-  				 	 this.error = err.message || 'Error al agregar el comentario';
-  				 	 // console.error = err.message || 'Error al agregar comentario';
-        			 console.error('[ModerationStore] Error:', this.error);
-        			 throw err;
-  				} finally {
-  					this.loading = false;
-  				}
-  			},
+    /** @deprecated Usaba countedByStatus (comentado en el servicio). Se conserva como alias. */
+    async loadModerationStats(): Promise<void> {
+      await this.updateStatistics();
+    },
 
-  			/**
-  			 * Carga comentarios de una lista de Materiales
-  			 * */
-  			async loadListMaterialsOfComments(materials: Material[]):
-  			 Promise <void> {
-  				try{	// guarda nuevo pos si se invoca incorecto  -> [241]
-  					if (!materials || !Array.isArray(materials)) {
-  						console.warn('ModerationStore: loadListMaterialsOfComments requiere un arreglo..');
-  							return;
-  					}
+    /**
+     * Inicio Profesores. Antes llamaba a ModerationService.getDashboardStats,
+     * que no existía (TypeError capturado → panel siempre vacío).
+     * Reutiliza la misma lectura para refrescar las estadísticas de moderación.
+     */
+    async loadDashboardStats(): Promise<void> {
+      this._startLoading();
+      try {
+        const s = await ModerationService.getDashboardStats();
+        this.dashboardTotalStudents = s.totalStudents;
+        this.dashboardTotalMaterials = s.totalMaterials;
+        this.dashboardMateriaBreakdown = s.materiaBreakdown;
+        this.dashboardTopStudents = s.topStudents;
+        this.stats = {
+          pendigsTotal: s.porEstado.pendientes,
+          approvedsTotal: s.porEstado.aprobados,
+          rejectedsTotal: s.porEstado.rechazados,
+        };
+      } catch (err: any) {
+        this.moderationErrorMessage = err?.message || 'Error al cargar el resumen del portal';
+      } finally {
+        this.dashboardLoading = false;
+      }
+    },
 
-  					for (const material of materials) {
-  						const comments = await ModerationService.obtenerComentariosDeMaterial(material.id);
-  					
-	  					if (comments.length>0) {
-	  						this.commentsForMaterial.set(material.id, comments);
-	  						this.comments.push(...comments);
-	  					}
+    // ============================
+    //  UTILIDADES INTERNAS
+    // ============================
+    removeOfPendings(materialId: string): void {
+      this.pendigsMaterials = this.pendigsMaterials.filter(m => m.id !== materialId);
+      this.stats.pendigsTotal = this.pendigsMaterials.length;
+      if (this.currentMaterial?.id === materialId) this.currentMaterial = null;
+    },
 
-					}
-						console.log(`[ModerationStore]: Comentarios cargados para ${materials.length} materiales`);  //* esta dentro
-				}catch(err: any){
-					 console.warn(`[ModerationStore]: Error al cargar los comentarios: `, err.message)
-				}
-			},
+    clearActionError(): void {
+      this.actionError = '';
+    },
 
-			 /**
-			  * Actualiza el Comentario Existente
-			  * */
-			async updateComment(commentId:string ,newMessage:string ,highlighted?: boolean):
-			   Promise<void> {
-			  	this.loading = true;
-				  this.error = '';
+    clearCurrentMaterial(): void {
+      this.currentMaterial = null;
+      this.actionError = '';
+    },
 
-				try{	//* camb x  instancia a la f(n) en Espaniol
-				  	 await ModerationService.actualizarComentario(commentId, newMessage,highlighted);
+    cleanState(): void {
+      this.$reset();
+    },
 
-				  	 const comment = this.comments.find(c => c.id === commentId);
-
-				  	if (comment) {
-				  	 	comment.mensaje = newMessage;
-				  	 	if (highlighted !== undefined) {
-				  	 	 	 comment.destacado = highlighted;
-				  	 	}
-				  	}
-				  	  console.log(`[ModerationStore]: Comentario ${commentId} actualizado `);
-				}catch(err: any){
-				  	 this.error = message || 'Error al actualizar el comentario, del Profesor';
-				  	 // console.error('[ModerationStore] Error:', this.error);
-				}finally {
-					this.loading = false;
-				}
-			},
-				/** Auxilia en la visibilidad antes de mostrar la moderacion [la elimine, por que no estaba alineada con el flujo]**/
-			async loadModerationStats(): Promise<void> {
-				try {
-					console.log('Cargando el estatus de los mats..');
-					const [pendings, approves, rejecteds] = Promise.all([
-						ModerationService.countedByStatus('pendiente'),
-						ModerationService.countedByStatus('aprobado'),
-						ModerationService.countedByStatus('rechazado'),
-					]);
-
-					  this.stats.pendigsTotal = pendings;
-					this.stats.approvedsTotal = approves;
-					this.stats.rejectedsTotal = rejecteds;
-				}catch(err: any){
-					this.error  = err.message  || 'Error a tiempo de carga de status'
-				}
-			},	
-			
-			/**
-			 * Eliminar  comentario del role2(Teacher)
-			 * */
-			async deleteComment(commentId: string , materialId: string): Promise<void> {
-				this.loading = true;
-				  this.error = '';
-
-				try{	//* aniadir comentario correcion al Espaniol
-					await ModerationService.eliminarComentario(commentId);
-
-					this.comments = this.comments.filter( c => c.id  !==commentId); //*
-
-					const commentMaterial = this.commentsForMaterial[materialId];  //*
-					if (commentMaterial) {
-					 	const updates = commentMaterial.filter( c=>c.id !== commentId);
-					 	this.commentsForMaterial[materialId] =  commentMaterial.filter(c => c.id !== commentId)  //*
-					}
-
-						console.log(`[ModerationStore], Comentario ${commentId} eliminado`);
-				}catch(err: any){
-					  this.error = err.message || 'Error al eliminar el comentario';
-					  throw err;
-				} finally {
-					this.loading = false;
-				}
-			},
-
-			// DATA PARA CARGAR RESUMEN ESTADISCO GENERAL DEL PORT. EDUCATIVO
-			  /*dashboardCarrerBreakdown: {} as Record<string,number>,
-			  dashboardMaterialsPerStudent: {} as Record<string,number>,
-			  dashboardTotalStudents: 0,*/
-			
-			/*Nvo Metodo: 22/Mayo/2026*/
-			async loadDashboardStats (){
-				this._startLoading();
-				// this.moderationErrorMessage  = 'Tipos de errores';
-				try{	
-					const stats = await ModerationService.getDashboardStats();
-						this.dashboardTotalStudents = stats.totalStudents;
-						this.dashboardCarrerBreakdown  = stats.carrerBreakdown;
-						this.dashboardMaterialsPerStudent = stats.materialsPerStudent;
-
-					this.loading = false;
-				}catch(err: any){
-					this.loading = false;  //isLoading
-				}
-			},
-
-			 // ============================
-			 // 	UTILIDADES INTERNAS
-			 // ============================
-			
-			 /**
-			  * Remueve un material de la lista de Pendientes
-			  * */
-			removeOfPendings(materialId: string): void {
-				this.pendigsMaterials =  this.pendigsMaterials.filter(
-					m => m.id !== materialId
-				);
-
-				this.stats.pendigsTotal = this.pendigsMaterials.length;
-
-				 if(this.currentMaterial?.id === materialId){
-				 	 this.currentMaterial = null;
-				 }
-			},
-			// todos a exp el ultimo
-			cleanState(): void {
-			   this.pendigsMaterials = [];
-			   this.currentMaterial = null;
-			    this.comments = [];
-			    this.commentsForMaterial = {};
-			    this.error = '';
-			    this.stats = {
-			    	pendigsTotal: 0,
-			    	approvedsTotal: 0,
-			    	rejectedsTotal: 0
-			    };
-			    console.log('[ModerationStore]: El Estado fue sanitizado');
-			},
-				/**Limpieza de los materiales. Ayuda al collector de Firebase
-				 * new function - 24 de Abril del 2026*/
-			clearCurrentMaterial(): void {
-				this.currentMaterial = null;
-			},
-			/*Centralizar el centro de carga de  loadDashBoard */
-			_startLoading(): void {
-				this.loading = true;
-				this.moderationErrorMessage = '';
-			},
-			/*|--Layer 2: 100% Accesible y Fluida --| */
-			async updateStatistics(): Promise<void> {
-				try{
-					const stats = await ModerationService.obtenerEstadisticas();
-					this.stats = stats;
-
-					console.log('[ModerationStore]: Estadísticas actualizadas');
-				}catch(err: any){
-					console.error('[ModerationStore] Error al Actualizar estadísticas', err)
-				}
-			},
-		},
-
-	});
+    _startLoading(): void {
+      this.dashboardLoading = true;
+      this.moderationErrorMessage = '';
+    },
+  },
+});

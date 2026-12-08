@@ -1,137 +1,171 @@
 <template>
-    <header>
-        <title>Profesor - Registrar Estudiante</title>
-    </header>
-   <div class="vista-estudiantes">
-       <nav class="navegacion-paneles">
-          <button class="btn-nav" @click="changePanel('registrar')"> Registrar Estudiante </button>
-          <button class="btn-nav" @click="changePanel('edit')"> Editar el Perfil </button>
-       </nav>
+  <div class="vista-estudiantes">
+    <nav class="navegacion-paneles">
+      <button class="btn-nav" type="button"> Registrar Estudiante </button>
+      <button class="btn-nav" type="button"> Editar el Perfil </button>
+      <!-- Disparador del modal: la vista principal decide cuándo se abre -->
+      <button class="btn-nav" type="button" @click="openPasswordModal"> Cambiar Contraseña </button>
+    </nav>
 
-     <!-- =======================================
-              CONTENEDOR DE PANELES
-          ======================================= -->
+    <!-- =======================================
+             CONTENEDOR DE PANELES
+         ======================================= -->
+    <Transition name="slide-fade" mode="out-in">
+      <div v-if="currentPanel === 'register'" key="register" class="panel-activo">
+        <RegisterStudentView />
+      </div>
+      <div v-else-if="currentPanel === 'edit'" key="edit" class="panel-activo">
+        <ProfileStudentView />
+      </div>
+    </Transition>
 
-        <Transition name="slide-fade" mode="out-in">
-             <div v-if="currentPanel === 'register'" key="register" class="panel-activo">
-                <RegisterStudentView/>
-             </div>
-             <div v-else-if="currentPanel === 'edit'" key="edit" class="panel-activo">
-                <ProfileStudentView/>
-             </div>
-        </Transition>
-
-
-        <!-- Controlar el componente por medio de un evento tipo click
-             No es posible, realizarse porque no sigue la herencia entre emits de los
-             paneles -->
-      <button class="cge-pwd" @click="openPasswordModal">Cambiar Contraseña</button>
-  <!-- =====================================
-         MODAL DE CAMBIO DE CONTRASENIA
-       ===================================== -->
-     <ChangePasswordModal
-       :is-open="isPasswordModalOpen"
-       @close="closePasswordModal"
-       @success="openPasswordChangeSuccess"
-     />
-       
-   </div>
+    <!-- =====================================
+           MODAL DE CAMBIO DE CONTRASEÑA
+           · Abre:   openPasswordModal()  → isPasswordModalOpen = true
+           · Cierra: closePasswordModal() ← @close (×, Cancelar, clic fuera, Esc)
+           · Éxito:  openPasswordChangeSuccess() ← @success (también cierra)
+         ===================================== -->
+    <ChangePasswordModal
+      :is-open="isPasswordModalOpen"
+      @close="closePasswordModal"
+      @success="openPasswordChangeSuccess"
+    />
+  </div>
 </template>
 
 <script setup lang="ts">
-   /**
-    * FLUJO DE DESAROLLO
-    * 1. El Script Base (este -  vwRegisterStudent)
-    * 2.  RegisterStudentView → Componente de Registro
-    * 3.  ProfileStudentView → Componente de Edicion
-    * 4. ChangePasswordModal  → Comp. Modal de camb. de Passwd*/
-   import { ref, onMounted } from 'vue';
-   import  RegisterStudentView from '@/components/RegisterStudentView.vue';
-   import  ProfileStudentView  from '@/components/ProfileStudentView.vue';
-   import  ChangePasswordModal from  '@/components/ChangePasswordModal.vue';
-   import  { useStudentProfileStore } from '@/stores/useStudentProfileStore.ts';
+/**
+ * FLUJO DE DESARROLLO
+ * 1. El Script Base (este - vwRegisterStudent)
+ * 2. RegisterStudentView → Componente de Registro
+ * 3. ProfileStudentView  → Componente de Edición
+ * 4. ChangePasswordModal → Comp. Modal de camb. de Passwd
+ *
+ * CONTROL DEL MODAL: esta vista es la ÚNICA dueña de `isPasswordModalOpen`.
+ * El modal no se cierra a sí mismo: solo emite `close` / `success`
+ * y aquí se decide cerrarlo con closePasswordModal().
+ */
+import { ref, onMounted } from 'vue';
+import RegisterStudentView from '@/components/RegisterStudentView.vue';
+import ProfileStudentView from '@/components/ProfileStudentView.vue';
+import ChangePasswordModal from '@/components/ChangePasswordModal.vue';
+import { useStudentProfileStore } from '@/stores/useStudentProfileStore.ts';
 
-   // ══════════════════════════════════════════
-   //  ESTADO LOCAL
-   // ══════════════════════════════════════════
-   
-   /**
-    * Panel actual mostrado ('register'| 'edit') 
-    * */
-   const currentPanel = ref<'register'| 'edit'>('register');
+// ══════════════════════════════════════════
+//  ESTADO LOCAL
+// ══════════════════════════════════════════
 
-   /**
-    * Estado del modal de cambio de contrasenia*/
-   const isPasswordModalOpen = ref(false);
-   
-   // ════════════════════════════════════════
-   //    STORE
-   // ════════════════════════════════════════
-   const store_profile = useStudentProfileStore();
+/** Panel actual mostrado ('register' | 'edit') */
+const currentPanel = ref<'register' | 'edit'>('register');
 
-   // ═════════════════════════════════════
-   //     LYFECICLE HOOKS
-   // ═════════════════════════════════════
+/** Estado del modal de cambio de contraseña (fuente única de verdad) */
+const isPasswordModalOpen = ref(false);
 
-   onMounted(async () => {
-    // Intetar cargar de perfil desde localStorage al montar
-     const loaded =  await store_profile.loadFromLocalStorage(); 
+// ════════════════════════════════════════
+//    STORE
+// ════════════════════════════════════════
+const store_profile = useStudentProfileStore();
 
-     if(loaded){
-        console.log('[vwStudentRegister] Perfil cargado desde el localStorage');
-     } else {
-        console.log('[vwStudentRegister] No hay perfil en el localStorage, mostrando registro..');
-     }
-   });
+// ═════════════════════════════════════
+//     LIFECYCLE HOOKS
+// ═════════════════════════════════════
+onMounted(async () => {
+  // Antes era <header><title> dentro del template (no válido ahí)
+  document.title = 'Profesor - Registrar Estudiante';
 
+  // Intentar cargar el perfil desde localStorage al montar
+  const loaded = await store_profile.loadFromLocalStorage();
 
-   // ═══════════════════════════════════════
-   //        MTDOS DE NAVEGACIÓN
-   // ═══════════════════════════════════════
+  if (loaded) {
+    console.log('[vwStudentRegister] Perfil cargado desde el localStorage');
+  } else {
+    console.log('[vwStudentRegister] No hay perfil en el localStorage, mostrando registro..');
+  }
+});
 
-   /**
-    * Cambiar el panel actual
-    * */
-    function changePanel(panel: 'registrar' | 'edit'): void {
-        store_profile.clearMessages();
+// ═══════════════════════════════════════
+//        MÉTODOS DE NAVEGACIÓN
+// ═══════════════════════════════════════
 
-        currentPanel.value = panel;
+/** Cambiar el panel actual */
+function changePanel(panel: 'register' | 'edit'): void {
+  store_profile.clearMessages();
+  currentPanel.value = panel;
+  console.log(`[vwStudentRegister] El panel fue cambiado a: ${panel}`);
+}
 
-        console.log(`[vwStudentRegister] El panel fue cambiado a: ${panel} `);
-   }
+// ═══════════════════════════════════════
+//        MÉTODOS DEL MODAL
+// ═══════════════════════════════════════
 
-   // ═══════════════════════════════════════
-   //        MTDOS DEL  MODAL
-   // ═══════════════════════════════════════
-   /**
-    * Abre el modal de cambio de contrasenia
-    * */
-   function openPasswordModal(): void {
-      isPasswordModalOpen.value = true;
-   }
-   /**
-    * Cierra el modal de cambio de contrasenia
-    * */
-   function closePasswordModal():void {
-      isPasswordModalOpen.value = false;
-   }
-   /**
-    * Maneja el exito de cambio de contrasenia
-    * */
-   function openPasswordChangeSuccess(): void {
-       console.log('[vwStudentRegister] La contraseña fue cambiada, redirigiendo...');
-       // Limpiar el estado
-       store_profile.resetState();
-        // Cambiar a panel de Registro
-       currentPanel.value = 'register';
-         // Cerrar el modal
-       closePasswordModal();
-   }
+/** Abre el modal de cambio de contraseña */
+function openPasswordModal(): void {
+  if (isPasswordModalOpen.value) return;
+  isPasswordModalOpen.value = true;
+  console.log('[vwStudentRegister] Modal de contraseña abierto');
+}
 
+/** Cierra el modal de cambio de contraseña (responde a @close del modal) */
+function closePasswordModal(): void {
+  if (!isPasswordModalOpen.value) return;
+  isPasswordModalOpen.value = false;
+  console.log('[vwStudentRegister] Modal de contraseña cerrado');
+}
+
+/** Maneja el éxito del cambio de contraseña (responde a @success del modal) */
+function openPasswordChangeSuccess(): void {
+  console.log('[vwStudentRegister] La contraseña fue cambiada, redirigiendo...');
+  // Limpiar el estado
+  store_profile.resetState();
+  // Cambiar a panel de Registro
+  currentPanel.value = 'register';
+  // Cerrar el modal
+  closePasswordModal();
+}
 </script>
-
 <style scoped>
-    .vista-estudiantes {
+    .navegacion-paneles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  margin-bottom: 1.25rem;
+  background: var(--color-background-primary, #f3f4f6);
+  border: 1px solid var(--color-border-tertiary, #e5e7eb);
+  border-radius: 10px;
+}
+ /*nuevo */
+/*.btn-nav {
+  padding: 0.55rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-text-primary, #4b5563);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}*/
+
+.btn-nav:hover {
+  background: #fff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.btn-nav:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
+}
+
+@media (max-width: 576px) {
+  .btn-nav {
+    flex: 1 1 100%;
+  }
+}
+
+
+.vista-estudiantes {
         min-height:100vh;
         background:linear-gradient();
         padding:2rem 1rem;
@@ -148,7 +182,7 @@
     .vista-estudiantes {
         padding:2rem 1rem;
     }
-
+    /*nuevo */
     .btn-nav {
         padding: 0.75rem 1.5rem;
         font-size:1rem;

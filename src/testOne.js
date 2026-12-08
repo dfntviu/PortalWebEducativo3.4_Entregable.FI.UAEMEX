@@ -3,12 +3,7 @@
 			export const useStoreNameStore = defineStore('StoreName', () => {
 				//State
 	
-	
-	
-	
 				 //getters
-	
-	
 	
 				 // actions
 	

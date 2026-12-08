@@ -1,426 +1,622 @@
- <template>
- 	 <Teleport to="body">
- 	 	<Transition name="modal">
- 	 		<div  v-if="props.isOpen" class="modal-overlay">
- 	 			<div class="modal-contenedor">
- 	 				<!-- Encabezado de la vent. Modal -->
- 	 				<div class="modal-header">
- 	 					<h3>Cambiar Contraseña</h3>
- 	 					<button type="button" class="btn-cerrar" @click="onClose">x</button>
- 	 				</div>
- 	 				<div class="modal-body">
- 	 					<div class="alerta-seguridad">
- 	 						<strong>⚠️Aviso de Seguridad</strong>
- 	 						<p>Por seguridad, después de cambiar la contraseña se cerrará automáticamente la Sesión. Por lo qué, debeás iniciar con tú nueva contraseña.</p>
- 	 					</div>
+<template>
+  <Teleport to="body">
+    <Transition name="modal">
+      <div v-if="isOpen" class="modal-overlay" @click.self="onCloseModal">
+        <div
+          class="modal-contenedor"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-modal-password"
+        >
+          <!-- Encabezado de la vent. Modal -->
+          <div class="modal-header">
+            <h3 id="titulo-modal-password">Cambiar Contraseña</h3>
+            <button class="btn-cerrar" type="button" aria-label="Cerrar" @click="onCloseModal">×</button>
+          </div>
 
- 	 					<div v-if="passwordError" class="alerta alerta-error">
- 	 					   {{passwordError}}
- 	 					</div>
+          <div class="modal-body">
+            <div class="alerta-seguridad">
+              <strong>⚠️ Aviso de Seguridad</strong>
+              <p>
+                Por seguridad, después de cambiar la contraseña se cerrará automáticamente la sesión.
+                Por lo que deberás iniciar sesión con tu nueva contraseña.
+              </p>
+            </div>
 
- 	 					<form action class="formulario-password">
- 	 						<div  class="campo-formulario">
- 	 							<label for="currentPassword">Contraseña Actual*</label>
- 	 						    <input  id="currentPassword" type="password" v-model="passwordForm.currentPassword"
- 	 						      placeholder="Ing. tú contraseña actual" required minlength="8" autocomplete="current-password">
- 	 					    </div>
+            <div v-if="passwordError" class="alerta alerta-error" role="alert">
+              {{ passwordError }}
+            </div>
 
- 	 					    <div class="campo-formulario">
- 	 					   	    <label for="newPassword">Contraseña Actual:</label>
- 	 					         <input id="newPassword" type="password"  v-model="passwordForm.newPassword"
- 	 					         placeholder="Ingrese nueva contraseña(mín: '8 caracteres') " required minlength="8"
- 	 					          autocomplete="newPassword">
- 	 					          <small class="texto-ayuda">Mínimo 8 caracteres. Debe ser diferente a la contraseña actual.</small>
- 	 					    </div>
- 	 					   <!-- Confimar nueva Contraseña -->
- 	 					   <div class="campo-formulario">
- 	 					   		<label for="confirmNewPassword">Confirmar la Nueva Contraseña</label>
- 	 					   		<input  id="confirmNewPassword" type="password" v-model="passwordForm.confirmNewPassword"
- 	 					   	 	placeholder="Por favor, reescribe la Nueva contraseña." required minlength="8" 
- 	 					   	 	autocomplete="new-password">
- 	 					   		<small v-if="passwordForm.confirmNewPassword && passwordForm.newPassword !== passwordForm.confirmNewPassword" class="texto-error">
- 	 					   		  Las contraseñas no coinciden
- 	 					   		</small>
- 	 					   </div>
+            <form class="formulario-password" novalidate @submit.prevent="onSubmitPasswordChange">
+              <!-- Contraseña actual -->
+              <div class="campo-formulario" :class="`campo-${estadoActual}`">
+                <label for="currentPassword">Contraseña Actual*</label>
+                <input
+                  id="currentPassword"
+                  type="password"
+                  v-model="passwordForm.currentPassword"
+                  placeholder="Ingresa tu contraseña actual"
+                  required
+                  minlength="8"
+                  autocomplete="current-password"
+                  :aria-invalid="estadoActual === 'error'"
+                >
+                <small v-if="estadoActual === 'error'" class="texto-estado">
+                  Mínimo 8 caracteres ({{ passwordForm.currentPassword.length }}/8).
+                </small>
+              </div>
 
- 	 					   <!-- Nivel de Seguridad Password(Fortaleza) -->
- 	 					   <div v-if="passwordForm.newPassword" class="validacion-fortaleza">
- 	 					   	<p class="titulo-validacion">Fortaleza de la Contraseña:</p>
- 	 					   	<div class="criterios-validacion">
- 	 					   		<div class="criterio" :class=" {
- 	 					   			valido: passwordForm.newPassword.length >= 8
- 	 					   			}">
- 	 					   			<span class="icono"> {{passwordForm.newPassword.length >= 8 ? '✓' :  '○'  }}</span>al menos 8 caracteres
- 	 					   		</div>
- 	 					   		<div class="criterio"
- 	 					   		   :class="{valido: tieneNumeros}">
- 	 					   			<span class="icono">{{tieneNumeros ? '✓' :  '○'}}</span>
- 	 					   			  Contiene números.
- 	 					   		</div>
+              <!-- Nueva contraseña -->
+              <div class="campo-formulario" :class="`campo-${estadoNueva}`">
+                <label for="newPassword">Nueva Contraseña*</label>
+                <input
+                  id="newPassword"
+                  type="password"
+                  v-model="passwordForm.newPassword"
+                  placeholder="Ingresa la nueva contraseña (mín. 8 caracteres)"
+                  required
+                  minlength="8"
+                  autocomplete="new-password"
+                  :aria-invalid="estadoNueva === 'error'"
+                >
+                <small class="texto-estado">{{ mensajeNueva }}</small>
+              </div>
 
- 	 					   		<div class="criterio">
- 	 					   			    <span class="icono">{{tieneMayusculas ? '✓' :  '○'}}</span>
- 	 					   					Contiene mayúsculas
- 	 					   	   </div>
- 	 					   	   <div class="criterio"
-  									   :class="{ valido: passwordForm.newPassword !== passwordForm.currentPassword }"
- 	 					   	    >
- 	 					   	   	    <span class="icono">
- 	 					   	           {{  passwordForm.newPassword !== passwordForm.currentPassword ? '✓' : '○' }}
- 	 					   	              Diferente a la contraseña actual
- 	 					   	        </span>
- 	 					   	    </div>
- 	 					   	</div>
- 	 					   </div>
- 	 					   <!-- Botones de accion: Seg. de la Cotrasena -->
- 	 						<div class="modal-footer">
-								<button 
- 	 							class="btn-cancelar"
- 	 							type="button"
- 	 							@click="onClose"
- 	 							>Cancelar
- 	 							</button>
- 	 							<button 
-									class="btn-confirmar"
-									type="button"
-									:disabled="!!isPasswordFormValid"
-									@click="onSubmitPasswordChange"
- 	 							>Camb. Contraseña
- 	 							</button>
-							</div>
- 	 					</form>
- 	 					</div>
- 	 				</div>
- 	 			</div>
- 	 	</Transition>
- 	 </Teleport>
- </template>
+              <!-- Confirmar nueva contraseña -->
+              <div class="campo-formulario" :class="`campo-${estadoConfirmacion}`">
+                <label for="confirmNewPassword">Confirmar la Nueva Contraseña*</label>
+                <input
+                  id="confirmNewPassword"
+                  type="password"
+                  v-model="passwordForm.confirmNewPassword"
+                  placeholder="Vuelve a escribir la nueva contraseña"
+                  required
+                  minlength="8"
+                  autocomplete="new-password"
+                  :aria-invalid="estadoConfirmacion === 'error'"
+                >
+                <small v-if="mensajeConfirmacion" class="texto-estado">{{ mensajeConfirmacion }}</small>
+              </div>
+
+              <!-- Nivel de Seguridad Password (Fortaleza) -->
+              <div
+                v-if="passwordForm.newPassword"
+                class="validacion-fortaleza"
+                :class="`fortaleza-${estadoNueva}`"
+              >
+                <p class="titulo-validacion">Fortaleza de la Contraseña:</p>
+                <div class="criterios-validacion">
+                  <div class="criterio" :class="{ valido: cumpleLongitud }">
+                    <span class="icono">{{ cumpleLongitud ? '✓' : '○' }}</span>
+                    Al menos 8 caracteres
+                  </div>
+                  <div class="criterio" :class="{ valido: tieneNumeros }">
+                    <span class="icono">{{ tieneNumeros ? '✓' : '○' }}</span>
+                    Contiene números
+                  </div>
+                  <div class="criterio" :class="{ valido: tieneMayusculas }">
+                    <span class="icono">{{ tieneMayusculas ? '✓' : '○' }}</span>
+                    Contiene mayúsculas
+                  </div>
+                  <div class="criterio" :class="{ valido: esDiferente }">
+                    <span class="icono">{{ esDiferente ? '✓' : '○' }}</span>
+                    Diferente a la contraseña actual
+                  </div>
+                </div>
+              </div>
+
+              <!-- Botones de acción -->
+              <div class="modal-footer">
+                <button class="btn-cancelar" type="button" :disabled="enviando" @click="onCloseModal">
+                  Cancelar
+                </button>
+                <button class="btn-confirmar" type="submit" :disabled="!isPasswordFormValid || enviando">
+                  {{ enviando ? 'Guardando…' : 'Cambiar Contraseña' }}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+</template>
 
 <script setup lang="ts">
-	/**
-	 * ══════════════════════════════════════════════
-	 *    		COMPONENT: ChangePasswordModal
-	 * ══════════════════════════════════════════════ 
-	 * Repsonsabilidad: Modal para cambiar contrasenia, por medio
-	 * de validaciones
-	 * Objetivo: Lógica de composable usePasswordChange
-	 * 
-	 * NOTA: La linea 69 tenia una etiquetada nombrada valido. Esta se omitio
-	 * no solo por que causaba eror. Sino porque es propia para clases dinamicas
-	 * pero no para ternas condicionales.*/
-	import {computed} from 'vue'; 
-	import { usePasswordChange } from '@/composables/compStudentProfile.ts';
-   
-   // ═══════════════════════════════════════
-   // 			PROPS
-   // ═══════════════════════════════════════
+/**
+ * ══════════════════════════════════════════════
+ *          COMPONENT: ChangePasswordModal
+ * ══════════════════════════════════════════════
+ * Responsabilidad: Modal para cambiar la contraseña con validación visual en vivo.
+ * Control de apertura: el padre decide con `isOpen`; el modal solo emite `close` / `success`.
+ */
+import { computed, ref, watch, onBeforeUnmount } from 'vue';
+import { usePasswordChange } from '@/composables/compStudentProfile.ts';
 
-	interface Props {
-		isOpen: boolean;
-	}
+// ═══════════════════════════════════════
+//          PROPS / EMITS
+// ═══════════════════════════════════════
+interface Props {
+  isOpen: boolean;
+}
+const props = defineProps<Props>();
 
-	const props = defineProps<Props>();
+const emit = defineEmits<{
+  close: [];
+  success: [];
+}>();
 
-	// ═══════════════════════════════════════
-	// 			EMITS
-	// ════════════════════════════════════════
-	 const emit = defineEmits<{
-	 	close: []
-	 	success: []
-	 }>();
+const {
+  passwordForm,
+  isPasswordFormValid,
+  passwordError,
+  controllerPaswordChange, // ← usa el nombre EXACTO que exporta tu composable
+  resetPasswordForm,
+} = usePasswordChange();
 
-	 const {
-	 	passwordForm,
-	 	isPasswordFormValid,
-	 	passwordError,
-	 	controllerPasswordChange,
-	 	resetPasswordForm
-	 } = usePasswordChange();
-		
-	// ════════════════════════════════════════════════
-	// COMPUTED PROPERTIES (Validaciones adicionales)
-	// ════════════════════════════════════════════════
-	 const tieneNumeros = computed(() =>  /\d/.test(passwordForm.newPassword));
-	 const tieneMayusculas = computed(() => /[A-Z]/.test(passwordForm.newPassword));
+const enviando = ref(false);
 
-	// ════════════════════════════════════════
-	// 			MÉTODOS
-	// ════════════════════════════════════════
+// ════════════════════════════════════════════════
+//   COMPUTED: criterios de validación
+// ════════════════════════════════════════════════
+type EstadoCampo = 'neutro' | 'error' | 'alerta' | 'valido';
 
-	 /**
-	  * Maneja el envío del Formulario
-	  * */
-	async function onSubmitPasswordChange(): Promise <void> {
-		alert('Se esta cambiando tu contraseña C1');
-	 	// alert('Procesando el cambio de Contraseña...');
-	 		const success =	await controllerPasswordChange();
+const cumpleLongitud = computed(() => passwordForm.newPassword.length >= 8);
+const tieneNumeros = computed(() => /\d/.test(passwordForm.newPassword));
+const tieneMayusculas = computed(() => /[A-Z]/.test(passwordForm.newPassword));
+const esDiferente = computed(
+  () => !!passwordForm.newPassword && passwordForm.newPassword !== passwordForm.currentPassword,
+);
 
-	 	if(success){
-	 		 emit('success');
-	 		  onClose();
-	 		  // Redirigir al inicio de sesion:  3 segundos y medio despues
-	 		  	setTimeout(()=> {
-	 		  		 window.location.href = '/login-multi_user-view';
-	 		  	},3500);
-	 		console.log('La contraseña fue modificada exitosamente..');
-	 	}
-	}
+// ════════════════════════════════════════════════
+//   COMPUTED: estado visual de cada campo
+// ════════════════════════════════════════════════
+/** Contraseña actual: no se puede verificar aquí, solo se marca error si es demasiado corta. */
+const estadoActual = computed<EstadoCampo>(() => {
+  const valor = passwordForm.currentPassword;
+  if (!valor) return 'neutro';
+  return valor.length < 8 ? 'error' : 'neutro';
+});
 
-	 /**
-	  * Cierrar el Modal y resetea el formulario
-	  * */
-	async function onClose(){
- 	  resetPasswordForm();
- 	  emit('close')
-		console.log('Haz cerrado el modal. La contrasenia no se cambio')
-	}
+/** error = no se puede usar · alerta = se puede usar pero es débil · valido = segura */
+const estadoNueva = computed<EstadoCampo>(() => {
+  if (!passwordForm.newPassword) return 'neutro';
+  if (!cumpleLongitud.value || !esDiferente.value) return 'error';
+  if (!tieneNumeros.value || !tieneMayusculas.value) return 'alerta';
+  return 'valido';
+});
+
+const mensajeNueva = computed(() => {
+  const faltan = 8 - passwordForm.newPassword.length;
+  switch (estadoNueva.value) {
+    case 'error':
+      return !cumpleLongitud.value
+        ? `Faltan ${faltan} caracter${faltan === 1 ? '' : 'es'}.`
+        : 'Debe ser diferente a la contraseña actual.';
+    case 'alerta':
+      return 'Aceptable, pero agrega números y mayúsculas para hacerla más segura.';
+    case 'valido':
+      return 'Contraseña segura.';
+    default:
+      return 'Mínimo 8 caracteres. Debe ser diferente a la contraseña actual.';
+  }
+});
+
+/** Mientras el usuario sigue escribiendo un prefijo correcto, se muestra alerta en vez de error. */
+const estadoConfirmacion = computed<EstadoCampo>(() => {
+  const confirmacion = passwordForm.confirmNewPassword;
+  const nueva = passwordForm.newPassword;
+  if (!confirmacion) return 'neutro';
+  if (confirmacion === nueva) return estadoNueva.value === 'valido' ? 'valido' : 'alerta';
+  if (nueva.startsWith(confirmacion)) return 'alerta';
+  return 'error';
+});
+
+const mensajeConfirmacion = computed(() => {
+  const confirmacion = passwordForm.confirmNewPassword;
+  switch (estadoConfirmacion.value) {
+    case 'error':
+      return 'Las contraseñas no coinciden.';
+    case 'alerta':
+      return confirmacion === passwordForm.newPassword
+        ? 'Coinciden, pero la nueva contraseña aún no cumple todos los criterios.'
+        : 'Sigue escribiendo…';
+    case 'valido':
+      return 'Las contraseñas coinciden.';
+    default:
+      return '';
+  }
+});
+
+// ════════════════════════════════════════
+//    CONTROL DE APERTURA / CIERRE
+// ════════════════════════════════════════
+function onKeydown(evento: KeyboardEvent): void {
+  if (evento.key === 'Escape') onCloseModal();
+}
+
+function activarListeners(): void {
+  document.addEventListener('keydown', onKeydown);
+  document.body.style.overflow = 'hidden';
+}
+
+function quitarListeners(): void {
+  document.removeEventListener('keydown', onKeydown);
+  document.body.style.overflow = '';
+}
+
+watch(
+  () => props.isOpen,
+  (abierto) => {
+    if (abierto) {
+      resetPasswordForm(); // siempre abre limpio
+      activarListeners();
+    } else {
+      quitarListeners();
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(quitarListeners);
+
+/** Cierra el modal (botón ×, Cancelar, clic fuera o Escape) y resetea el formulario. */
+function onCloseModal(): void {
+  if (enviando.value) return;
+  resetPasswordForm();
+  emit('close');
+}
+
+// ════════════════════════════════════════
+//    ENVÍO
+// ════════════════════════════════════════
+async function onSubmitPasswordChange(): Promise<void> {
+  if (!isPasswordFormValid.value || enviando.value) return;
+
+  enviando.value = true;
+  try {
+    const success = await controllerPaswordChange();
+    if (success) {
+      resetPasswordForm();
+      emit('success'); // el padre cierra el modal en openPasswordChangeSuccess()
+
+      // Redirigir al login después de 2 segundos
+      setTimeout(() => {
+        window.location.href = '/login';
+      }, 2000);
+    }
+  } finally {
+    enviando.value = false;
+  }
+}
 </script>
 
 <style>
-	/* ════════════════════════════════════════════════ 
-	    ESTILOS DEL MODAL
-	   ═════════════════════════════════════════════════
-	 */
-	.modal-overlay{
-		background: var(--color-background-primary, #fff);
-		border-radius: 12px;
-		inset: 0;
-		background: rgba(0, 0, 0, 0.48);
-		display: flex;
-		align-items: center;
-		z-index: 1000;
-		padding: 1rem;
-	}
+/* ════════════════════════════════════════════════
+    ESTILOS DEL MODAL
+   ═════════════════════════════════════════════════ */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 1rem;
+}
 
-	.modal-contenedor{
-		background: var(--color-backgroud-primary, #fff);
-		border-radius: 12px;
-		border: 0.5px solid var(--color-border-secondary, #d1d5db);
-		width:  100%;
-		max-width: 480px;
-		overflow: hidden;
-	}
-	/* Modal de Encabezado */
-	.modal-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 1rem 1.25rem;
-		border-bottom: 1.3px solid var(--color-border-tertiary, #e5e7eb);
-	}
+.modal-contenedor {
+  width: 100%;
+  max-width: 480px;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  background: var(--color-background-primary, #fff);
+  border-radius: 12px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.18);
+}
 
-	.modal-header h3 {
-		font-size: 16.5px;
-		font-weight:  500;
-		color: var(--color-text-secondary,#41f7);
-	}
+/* Modal de Encabezado */
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--color-border-tertiary, #e5e7eb);
+}
 
-	.btn-cerrar{
-		background: none;
-		border: 0.5px solid var(--color-border-tertiary, #e5e7eb);
-		border-radius: 6px;
-		width: 28px;
-		height: 28px;
-		cursor: pointer;
-		font-size: 14px;
-		color: var(--color-text-secondary, #6b7280);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		transition: background 0.15s color 0.15s;
-	}
+.modal-header h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--color-text-primary, #111827);
+}
 
-	.btn-cerrar:hover {
-		background: var(--color-background-danger, #fee2e2);
-		color: var(--color-text-danger,#b91c1c);
-	}
-	/* Cuerpo de la ventana */
-	.modal-body{
-		padding: 1.25rem;
-	}	
-	 /* Alerta de Seguridad */
-	.alerta-seguridad{
-		background: var(--color-background-warning, #fef9c3);
-		border-left: 3px solid #BA7517;
-		border-radius: 0 8px 8px 0;
-		padding: 0.75rem 1rem;
-		margin-bottom:  1rem;
-	}
+.btn-cerrar {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary, #6b7280);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease;
+}
 
-	.alerta-seguridad strong {
-		font-size: 13px;
-		font-weight: 500;
-		color: #633806;
-		display: block;
-		margin-bottom: 4px;
-	}
+.btn-cerrar:hover {
+  background: var(--color-background-secondary, #f3f4f6);
+  color: var(--color-text-primary, #111827);
+}
 
-	.alerta-seguridad p {
-		 padding: 0.6rem 1rem;
-		border-radius:8px ;
-		font-size: 13px; 
-		margin-bottom: 0.75rem;
-	}
+/* Cuerpo de la ventana */
+.modal-body {
+  padding: 1.25rem;
+}
 
+/* Alerta de Seguridad */
+.alerta-seguridad {
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-left: 4px solid #f59e0b;
+  border-radius: 8px;
+}
 
-	.alerta{
-		padding: 0.6rem 1rem;
-		border-radius: 8px;
-		font-size: 13px;
-		margin-bottom: 0.75rem;
-	}
+.alerta-seguridad strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.9rem;
+  color: #92400e;
+}
 
-	.alerta-error {
-		background: var(--color-backgroud-danger,#fee2e2);
-		color: var(--color-text-danger, #b91c1c);
-		border: 0.5px solid var(--color-border-danger,#fca5a5);
-	}
-	 /* Formulario */
-	.formulario-password{
-		display: flex;
-		flex-direction: column;
-		gap: 0.875rem;
-	}
+.alerta-seguridad p {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: #78350f;
+}
 
-	.campo-formulario{
-		font-size: 13px;
-		font-weight: 500;
-		gap: 4px;
-	}
+.alerta {
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
 
-	.campo-formulario label {
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--color-text-trasparency,#6b7280);
-	}
+.alerta-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-left: 4px solid #dc2626;
+  color: #b91c1c;
+}
 
-	.campo-formulario input {
-		height: 36px;
-		padding: 0 10px;
-		border: 0.5px solid var(--color-border-secondary,#d1d5db);
-		border-radius: 8px;
-		font-size: 13px;
-		color: var(--color-text-primary, #111);
-		background: var(--color-backgroud-primary, #fff);
+/* Formulario */
+.formulario-password {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
 
-	}
+.campo-formulario {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
 
-	.campo-formulario input:focus{
-		border-color: #185FA5;
-		box-shadow: 0 0 0 3px rgba(24, 95, 165, 0.12);
-	}
+.campo-formulario label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-text-primary, #374151);
+  transition: color 0.2s ease;
+}
 
-	.texto-ayuda{
-		font-size: 11px;
-		color: var(--color-text-tertiary, #9ca3af);
-		margin-top: 2px;
-	}
+.campo-formulario input {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.9rem;
+  color: var(--color-text-primary, #111827);
+  background: var(--color-background-primary, #fff);
+  border: 1.5px solid var(--color-border-secondary, #d1d5db);
+  border-radius: 8px;
+  box-sizing: border-box;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
 
-	.texto-error{
-		font-size: 12px;
-		color: var(--color-text-danger, #b91c1c);
-		margin-top: 2px;
-	}
+.campo-formulario input:focus {
+  outline: none;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
 
-	.validacion-fortaleza {
-		background: var(--color-backgroud-secondary,#f9fafb);
-		border: 0.5px solid var(--color-border-tertiary,#e57e7b);
-		border-radius: 8px;
-		padding: 0.7rem 1rem;
-		margin-top: 0.25rem;
-		/*margin-top: 0.5px 3px;
-		padding: auto;
-		color:lightcoral;*/
-	}
+.texto-estado {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary, #6b7280);
+  transition: color 0.2s ease;
+}
 
-	.titulo-validacion {
+/* ── Estados del campo: error (rojo) ── */
+.campo-formulario.campo-error label,
+.campo-formulario.campo-error .texto-estado {
+  color: #dc2626;
+}
+.campo-formulario.campo-error input,
+.campo-formulario.campo-error input:focus {
+  border-color: #dc2626;
+  background: #fef2f2;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15);
+}
 
-	}
+/* ── Estados del campo: alerta (ámbar) ── */
+.campo-formulario.campo-alerta label,
+.campo-formulario.campo-alerta .texto-estado {
+  color: #b45309;
+}
+.campo-formulario.campo-alerta input,
+.campo-formulario.campo-alerta input:focus {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+}
 
-	.criterios-validacion {
+/* ── Estados del campo: válido (azul) ── */
+.campo-formulario.campo-valido label,
+.campo-formulario.campo-valido .texto-estado {
+  color: #1d4ed8;
+}
+.campo-formulario.campo-valido input,
+.campo-formulario.campo-valido input:focus {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
 
-	}
+/* Fortaleza */
+.validacion-fortaleza {
+  margin-top: 0.25rem;
+  padding: 0.75rem 1rem;
+  background: var(--color-background-secondary, #f9fafb);
+  border: 1px solid var(--color-border-tertiary, #e5e7eb);
+  border-left-width: 4px;
+  border-radius: 8px;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
 
-	.criterio {
-		margin: 2.5px 1px;
-		padding: auto;
-		background: #67dfa2;
-	}
+.validacion-fortaleza.fortaleza-error {
+  border-color: #fecaca;
+  border-left-color: #dc2626;
+}
 
-	.criterio.valido .icono {
+.validacion-fortaleza.fortaleza-alerta {
+  border-color: #fde68a;
+  border-left-color: #f59e0b;
+}
 
-	}
+.validacion-fortaleza.fortaleza-valido {
+  border-color: #bfdbfe;
+  border-left-color: #2563eb;
+  background: #eff6ff;
+}
 
-	.modal-footer{
+.titulo-validacion {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-text-primary, #374151);
+}
 
-	}
+.criterios-validacion {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
 
-	 .btn-cancelar,
-	.btn-confirmar{
-		height: 34px;
-		border-radius: 8px;
-		font-size: 13px;
-		cursor: pointer;
-		transition: background 0.15s opacity 0.15s;
-	}
+.criterio {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--color-text-secondary, #9ca3af);
+  transition: color 0.2s ease;
+}
 
-	.btn-cancelar{
-		padding: 0 1rem;
-		border: 0.5px solid var(--color-border-secondary, #d1d5db);
-		background: none;
-		color:var(--color-background-secondary,#6b7280);
-	}
+.criterio .icono {
+  width: 1rem;
+  text-align: center;
+  font-weight: 700;
+}
 
-	.btn-cancelar:hover {
-		background:  var(--color-backgroud-secondary, #f3f);
-	}
+.validacion-fortaleza .criterio.valido,
+.validacion-fortaleza .criterio.valido .icono {
+  color: #2563eb;
+}
 
-	.btn-confirmar {
-		padding: 0 1.125rem;
-		border: none;
-		background: #185FA5;
-		color: #fff;
-		font-weight: 500;
-	}
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding-top: 1rem;
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--color-border-tertiary, #e5e7eb);
+}
 
+.btn-cancelar,
+.btn-confirmar {
+  padding: 0.6rem 1.1rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+}
 
-	.btn-confirmar:hover:not(:disabled){
-		background: #0C447C;
-	}
+.btn-cancelar {
+  background: transparent;
+  color: var(--color-text-primary, #374151);
+  border: 1px solid var(--color-border-secondary, #d1d5db);
+}
 
+.btn-cancelar:hover:not(:disabled) {
+  background: var(--color-background-secondary, #f3f4f6);
+}
 
-	/*Animaciones del Modal > Transition y Teleport */
+.btn-confirmar {
+  background: #2563eb;
+  color: #fff;
+  border: 1px solid #2563eb;
+}
 
-	 .modal-enter-active,
-	 .modal-leave-active {
+.btn-cancelar:disabled,
+.btn-confirmar:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
-	 }
+.btn-confirmar:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
 
+/* Animaciones del Modal > Transition y Teleport */
+.modal-enter-active,
+.modal-leave-active {
+  transition: opacity 0.25s ease;
+}
 
-	 .modal-enter-from,
-	 .modal-leave-to {
+.modal-enter-from,
+.modal-leave-to {
+  opacity: 0;
+}
 
-	 }
+.modal-enter-active .modal-contenedor,
+.modal-leave-active .modal-contenedor {
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
 
+.modal-enter-from .modal-contenedor,
+.modal-leave-to .modal-contenedor {
+  transform: translateY(-16px) scale(0.97);
+  opacity: 0;
+}
 
-	.modal-enter-active .modal-contenedor,
-	.modal-leave-active .modal-contenedor {
+/* Responsivo */
+@media (max-width: 576px) {
+  .modal-footer {
+    flex-direction: column-reverse;
+  }
 
-	}
+  .modal-footer button {
+    width: 100%;
+  }
 
-	.modal-enter-from .modal-contenedor,
-	.modal-leave-to .modal-contenedor {
-
-	}
-
-	 /* Responsivo */
-	@media (max-width: 576px){
-		.modal-footer{
-
-		}
-
-		.modal-header h3 {
-
-		}
-	}
+  .modal-header h3 {
+    font-size: 1rem;
+  }
+}
 </style>

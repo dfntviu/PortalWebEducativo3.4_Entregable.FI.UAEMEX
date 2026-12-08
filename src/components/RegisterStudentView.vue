@@ -268,6 +268,7 @@
  		.campo-formulario select {
  			font-weight: 0.75rem;
  			font-size: 1rem;
+ 			color: #000 im !important;  /** OBLIGAR DESDE SU BASE **/
  			border: 1px solid #ced4da;
  			border-radius: 5px;
  			transition: border-color 0.3s box-shadow 0.3s;
@@ -278,6 +279,7 @@
  			outline: none;
  			border-color: #0d6efd;
  			box-shadow:  0 0 0 0.2rem rgba(13, 110, 253, 0.25);
+ 			color: #000;  /** El estil. secundario desciende en sus demas **/
  			/*font-weight: 600; color: #495057; font-size: 0.95rem;*/
  		}
 
@@ -285,6 +287,7 @@
  		.campo-formulario select:disabled {
  			background-color: #e9ecef;
  			cursor: not-allowed;
+ 			color: #000;
  			/*padding: 0.75rem;
  			font-size: 1rem;
  			border-radius: 5px;
