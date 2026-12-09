@@ -246,11 +246,11 @@
               </span>
             </button>
           </form>
-
+            <!-- DESABILITAR SI SE DESEA CON REDES SOCIALES  -->
           <!-- ══════════════════════════════════════════════════ -->
           <!-- FACEBOOK REGISTRATION -->
           <!-- ══════════════════════════════════════════════════ -->
-          <div
+         <!--  <div
             v-else-if="registrationType === 'facebook'"
             class="social-registration"
           >
@@ -277,12 +277,12 @@
             >
               Cancelar
             </button>
-          </div>
+          </div> -->
 
           <!-- ══════════════════════════════════════════════════ -->
           <!-- GOOGLE REGISTRATION -->
           <!-- ══════════════════════════════════════════════════ -->
-          <div
+          <!-- <div
             v-else-if="registrationType === 'google'"
             class="social-registration"
           >
@@ -309,7 +309,7 @@
             >
               Cancelar
             </button>
-          </div>
+          </div> -->
           <!-- ═══════════════════════════════════════-->
           <!-- FIRST USING - [AUTOMATIC ACCT]  -->
           <!-- ═══════════════════════════════════════-->
@@ -543,11 +543,11 @@ const REGISTRATION_TYPES: readonly RegistrationTypeOption[] = [
     label: 'Registro Tradicional', 
     icon: '📝' 
   },
-  { 
-    id: 'facebook', 
-    label: 'Facebook', 
-    icon: '👥' 
-  },
+  // { 
+  //   id: 'facebook', 
+  //   label: 'Facebook', 
+  //   icon: '👥' 
+  // },
   { 
     id: 'google', 
     label: 'Google', 

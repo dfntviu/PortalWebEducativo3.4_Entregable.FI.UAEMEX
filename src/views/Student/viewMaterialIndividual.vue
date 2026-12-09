@@ -28,7 +28,9 @@
 					<span class="stat-icon">💾</span>
 					<div class="stat-content">
 						<p class="stat-value"> {{totalFileSizeFormatted}}</p>
-						<p class="stat-label"> El espacio esta usado</p>
+						<p class="stat-label"> Espacio usado</p>
+						<!-- [FIX tamaño] aviso cuando el total es parcial -->
+						<p v-if="storageUsage.missing > 0" class="stat-hint">{{storageUsage.missing}} sin tamaño registrado</p>
 					</div>
 				</article>
 			</div>
@@ -98,6 +100,7 @@
 											<p class="recent-card-name">{{material.nombre_material}}</p>
 											<p class="recent-card-time">
 												{{formatearFechaRelativa(material.fechaSubida)}}
+												· {{formatFileSize(material.size)}} <!-- [FIX tamaño] -->
 											</p>
 										</div>
 								</div>
@@ -183,7 +186,7 @@
 									</td>
 									
 									<td class="size-cell">
-											{{formatFileSize(material.size)}}	
+											{{formatFileSize(material.size)}} <!-- [FIX tamaño] -->
 									</td>
 
 									<td class="status-cell">
@@ -262,6 +265,7 @@
 						<header class="viewer-header">
 							<h2 class="viewer-title">
 								{{selectedMaterial?.nombre_material}}
+								<small class="viewer-size">{{formatFileSize(selectedMaterial?.size)}}</small> <!-- [FIX tamaño] -->
 							</h2>
 							<button
 								@click="handleCloseViewer"  class="modal-close"	type="button" aria-label="Cerrar Visor">
@@ -297,7 +301,7 @@
 					v-for="notification in activeNotifications"
 					:key="notification.id"
 					:class="['notification', `notification-${notification.type}`]"
-					:role="alert"
+					role="alert"
 					:aria-live="notification.type === 'error' ? 'assertive' : 'polite' "
 				>
 					<span class="notificacion-icon">{{notification.icon}} </span>
@@ -321,6 +325,7 @@
 import { ref, computed, watch,onUnmounted,onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia';
 import { useAuthStore3 } from '@/stores/authStore3'
+import type { Material } from '@/stores/materialStore'   // [FIX] único contrato de Material (el del store)
 import { useMaterialStore } from '@/stores/materialStore'
 import { useNotifications } from '@/composables/useNotifications'
 import { useDateFormatter } from '@/composables/useDateFormatter'
@@ -329,15 +334,6 @@ import { useFileFormatter } from '@/composables/useFileFormatter'
 // ══════════════════════
 //    TYPES & INTERFACES
 // ══════════════════════
-interface Material {
-  id_material: string
-  nombre_material: string
-  fechaSubida: Date
-  size?: number
-  status?: 'approved' | 'pending' | 'rejected'
-  url?: string
-}
-
 interface StudentInfo {
   fullName: string
   numCuenta?: string
@@ -476,10 +472,11 @@ const recentMaterialsCount = computed(() => {
   	console.log('allMaterials.value:', allMaterials.value, typeof allMaterials.value)
 })
 
-const totalFileSizeFormatted = computed(() => {
-  const totalBytes = (Array.isArray(allMaterials.value) ? allMaterials.value : []).reduce((sum, m) => sum + (m.size || 0), 0)
-  return formatFileSize(totalBytes)
-})
+// [FIX tamaño] El store calcula los bytes (getter storageUsage); la vista solo formatea.
+const storageUsage = computed(() => materialStore.storageUsage)
+const totalFileSizeFormatted = computed(() =>
+  storageUsage.value.known > 0 ? formatFileSize(storageUsage.value.total) : '—'
+)
 
 const hasFilters = computed(() =>
   searchQuery.value.trim() !== '' || sortBy.value !== 'recent'

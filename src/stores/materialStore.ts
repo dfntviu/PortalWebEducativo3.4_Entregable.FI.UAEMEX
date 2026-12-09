@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { sumFileSizes } from '@/composables/fileUtils'
 import { MaterialService } from '@/services/MaterialService'
 import { useAuthStore3 } from '@/stores/authStore3';
 import type { StudentUser } from '@/types/interf.index'
@@ -51,7 +52,12 @@ export const useMaterialStore = defineStore('materials', {
 
     pendingMaterials: (state): Material[] => {
       return state.studentMaterials.filter(m => m.status === 'pending')
-    }
+    },
+// [FIX tamaño] aplicado Espacio usado (dato crudo en bytes). 
+    storageUsage: (state): { total: number; known: number; missing: number } => {
+      const { total, known } = sumFileSizes(state.studentMaterials)
+      return { total, known, missing: state.studentMaterials.length - known }
+    } 
   },
   actions: {
      _startLoading(){

@@ -7,9 +7,10 @@ import {
   doc,
   getDoc
 } from 'firebase/firestore'
-import { getStorage, ref as storageRef, getDownloadURL } from 'firebase/storage'
+import { getStorage, ref as storageRef, getDownloadURL, getMetadata } from 'firebase/storage'
 import { initializeFirebaseStorage } from '@/config/initializeFirebaseConf.js'
 import type { StudentUser } from '@/types/interf.index'
+import { toBytes } from '@/composables/fileUtils' // [FIX tamaño 08/12/2026]
 
 const { db } = initializeFirebaseStorage()
 const storage = getStorage()
@@ -18,13 +19,21 @@ interface Material {
   id_material: string
   nombre_material: string
   fechaSubida: string
-  size?: number
+  size?: number | null    // [FIX tamaño] null = sin dato (≠ 0 bytes)
   status?: 'approved' | 'pending' | 'rejected' | 'aprobado' | 'rechazado' | 'pendiente' // *ajustado*
   url?: string
   uid_alumno: string
-  nombreAlumno?: string   //new add Date: May 26th, 2026 
-  uploadedBy?: string  //new add Date: May 26th, 2026 
-  /*archivoURL?: string  // [no existe]*/
+  nombreAlumno?: string   //new add Date: May 26th, 2026
+  uploadedBy?: string  //new add Date: May 26th, 2026
+  archivoURL?: string     // [FIX] lo usa resolvePreviewUrl
+}
+
+// [FIX estado] Firestore guarda 'pendiente' | 'aprobado' | 'rechazado';
+// la vista y los getters del store trabajan en inglés.
+const STATUS_MAP: Record<string, 'approved' | 'pending' | 'rejected'> = {
+  approved: 'approved', aprobado: 'approved',
+  pending:  'pending',  pendiente: 'pending',
+  rejected: 'rejected', rechazado: 'rejected',
 }
   // El nombre era incorrecto: se tenia 'materials' en lugar del actual
 export class MaterialService {
@@ -52,6 +61,7 @@ export class MaterialService {
 
       for (const docSnap of querySnapshot.docs) {
         const data = docSnap.data()
+        const fileURL: string = data.archivoURL || data.url || data.downloadURL || ''
         // me faltaba un propiedad y tambien se deberia aplicar reactividad. La informacion deberá subirse estrictamente
         // alinearse en naming con la herramienta. Ademas de verificar los detalles menores de las clases de Tiempo, Espacio, entre otras
         // Se deme tener estricto cuidado para la destructuracion del uid y recibirse unicamente por medio de StoreToRefs, por extranio
@@ -61,15 +71,26 @@ export class MaterialService {
           id_material: docSnap.id,
           nombre_material: data.titulo ||  data.nombre_material || data.nombre || 'Sin nombre', //*ajustado*
           fechaSubida: data.fechaCreacion?.toDate() || data.fecha_subida || new Date().toISOString(),
-          size: data.size || data.tamano || 0,
-          status: data.status || data.estado || 'pending',
-          url: data.archivoURL || data.url || data.downloadURL || '', //*ajustado*
+          // [FIX tamaño] número válido o null; nunca string ni undefined
+          size: toBytes(data.size ?? data.tamano ?? data.fileSize),
+          // [FIX estado] normalizado a inglés
+          status: STATUS_MAP[String(data.status ?? data.estado ?? '').toLowerCase()] ?? 'pending',
+          url: fileURL, //*ajustado*
+          archivoURL: fileURL,
           uid_alumno: data.autorId || uid,
           nombreAlumno: data.nombreAlumno || '', //unico detalle mostrar en [admiMaterialStudent]
           uploadedBy: data.nombreAlumno || '' //fecha en la misma que la 67 (<> objetivo[contrato])
         }) 
       }
 //uid_alumno: lineas: 41,60 ❌
+      // [FIX tamaño] Materiales subidos antes de guardar `size` (antes del 30/05/2026):
+      // se consulta el tamaño real en Firebase Storage, solo para los que no lo tienen.
+      await Promise.all(
+        materials
+          .filter(m => m.size === null && m.url)
+          .map(async m => { m.size = await this.getStorageSize(m.url!) })
+      )
+
       return materials
 
     } catch (error: any) {
@@ -215,6 +236,19 @@ export class MaterialService {
         })) as Material[]
     }
       // Control del recurso: valida que el material tiene una URL previa la abrir el modal [23/5/26]
+    // [FIX tamaño 08/12/2026] Lee el tamaño desde los metadatos de Storage.
+    // Acepta la URL https de descarga o una ruta gs://. Si falla (reglas, archivo
+    // eliminado), devuelve null y la vista muestra '—' en lugar de romperse.
+    private static async getStorageSize(fileURL: string): Promise<number | null> {
+      try {
+        const meta = await getMetadata(storageRef(storage, fileURL))
+        return toBytes(meta.size)
+      } catch (error) {
+        console.warn('[MaterialService] Tamaño no disponible en Storage:', fileURL, error)
+        return null
+      }
+    }
+
     static resolvePreviewUrl(material: Material): string | null {
       console.log('Material completo :-> ',JSON.stringify(material) );
       return material.archivoURL ?? material.url  ?? null;
